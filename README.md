@@ -6,6 +6,7 @@ A tiny Windows tray app that strips your PC down to what you actually need while
 
 - **Gaming Mode**: force-closes every non-essential app in your session and stops background services (updates, indexing, telemetry, updaters). Anything that tries to come back gets closed again. Apps you launch yourself are left alone.
 - **Normal Mode**: hands off. Stopped services are restarted.
+- **Close All**: one click back to a clean desktop. Closes every app (whitelist ignored) and minimizes what's left, like a fresh boot.
 - Pure C + Win32, no runtime. About **100 KB of RAM** while running.
 
 ## Usage
@@ -18,10 +19,20 @@ Green orb = Gaming Mode. Grey orb = Normal Mode.
 
 | File (next to the exe) | Purpose |
 |---|---|
-| `whitelist.txt` | Apps that survive Gaming Mode, along with anything they launch. Discord, Spotify, Steam (and Steam games) by default. Add your game or launcher here. |
+| `whitelist.txt` | Apps that survive Gaming Mode. Discord, Spotify and Steam by default. Add your game or launcher here. |
 | `services.txt` | Services stopped in Gaming Mode and restarted in Normal Mode. |
 
-"Start with Windows" in the tray menu registers an admin logon task.
+### Whitelist rules
+
+- A whitelisted app keeps its own helper processes (same install folder). Anything else it opens, like a browser from a Discord link, still gets closed.
+- Game launchers (Steam, Epic, Riot, Battle.net, EA, GOG, Ubisoft) keep everything they launch, so your games are safe.
+- `+name.exe` gives any app that launcher treatment.
+- `~name.exe` also trims its idle RAM every 30 seconds in Gaming Mode (great for Discord). Never use `~` on a game.
+
+### Extras
+
+- "Start with Windows" in the tray menu registers an admin logon task.
+- `ZenithOverdrive.exe --close-all` runs Close All (handy as a desktop shortcut). Add `--yes` to skip the confirmation.
 
 ## Safety
 
@@ -32,7 +43,7 @@ Even with admin rights it will never:
 - stop a service that other running services depend on
 - change a service's startup type. It only stops services and restarts them later, and it remembers what it stopped so they come back after a crash.
 
-Closed apps are force-killed, so save your work before switching to Gaming Mode.
+Closed apps are force-killed, so save your work before switching to Gaming Mode or using Close All.
 
 Run `ZenithOverdrive.exe --dry-run` to write `dry-run.log` listing what Gaming Mode would close or stop, without touching anything.
 
