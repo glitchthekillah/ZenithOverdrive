@@ -1,0 +1,5 @@
+*.exe
+*.log
+whitelist.txt
+services.txt
+_test/

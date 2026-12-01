@@ -1,0 +1,44 @@
+<p align="center"><img src="assets/icon.png" width="128" alt="ZenithOverdrive"></p>
+
+# ZenithOverdrive
+
+A tiny Windows tray app that strips your PC down to what you actually need while gaming, and keeps it that way.
+
+- **Gaming Mode**: force-closes every non-essential app in your session and stops background services (updates, indexing, telemetry, updaters). Anything that tries to come back gets closed again. Apps you launch yourself are left alone.
+- **Normal Mode**: hands off. Stopped services are restarted.
+- Pure C + Win32, no runtime. About **100 KB of RAM** while running.
+
+## Usage
+
+1. Download `ZenithOverdrive.exe` from [Releases](../../releases) and put it in its own folder.
+2. Run it (it asks for admin so it can stop background services).
+3. Right-click the tray icon, or press **Ctrl+Alt+G** / double-click the icon to toggle modes.
+
+Green orb = Gaming Mode. Grey orb = Normal Mode.
+
+| File (next to the exe) | Purpose |
+|---|---|
+| `whitelist.txt` | Apps that survive Gaming Mode, along with anything they launch. Discord, Spotify, Steam (and Steam games) by default. Add your game or launcher here. |
+| `services.txt` | Services stopped in Gaming Mode and restarted in Normal Mode. |
+
+"Start with Windows" in the tray menu registers an admin logon task.
+
+## Safety
+
+Even with admin rights it will never:
+
+- close anything installed in `C:\Windows` (including driver helpers), anything Windows marks as critical, or anything outside your login session
+- stop core services (networking, audio, security, Defender, display, input, anti-cheat), even if you list them
+- stop a service that other running services depend on
+- change a service's startup type. It only stops services and restarts them later, and it remembers what it stopped so they come back after a crash.
+
+Closed apps are force-killed, so save your work before switching to Gaming Mode.
+
+Run `ZenithOverdrive.exe --dry-run` to write `dry-run.log` listing what Gaming Mode would close or stop, without touching anything.
+
+## Building
+
+```
+pip install ziglang
+build.bat
+```
