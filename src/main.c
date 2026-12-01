@@ -8,6 +8,7 @@
 #include <tlhelp32.h>
 #include <winsvc.h>
 #include <wchar.h>
+#include <dwmapi.h>
 
 #define WM_TRAY     (WM_APP + 1)
 #define ID_GAMING   1
@@ -17,22 +18,27 @@
 #define ID_EXIT     5
 #define ID_HOTKEY   6
 #define ID_EDITSVC  7
+#define ID_CLOSEALL 8
 #define TIMER_SCAN  1
 #define SCAN_MS     1000
 #define MAXP        4096
 #define MAXW        128
 
-enum { S_NONE, S_IGNORE, S_TRUST, S_DEAD };
+enum { S_NONE, S_IGNORE, S_TRUST, S_DEAD, S_TRUSTDIR };
+// S_TRUST    = anything it launches is allowed too (you launched it, or a game launcher)
+// S_TRUSTDIR = only its own helpers (exes from the same install folder) are allowed
 
-typedef struct { DWORD pid, ppid; BYTE st; } Proc;
+typedef struct { DWORD pid, ppid; BYTE st, root; } Proc;
 
 static Proc known[MAXP]; static int nknown;
-static WCHAR wl[MAXW][64]; static int nwl;
+static WCHAR wl[MAXW][64]; static BYTE wlTrim[MAXW], wlLaunch[MAXW]; static int nwl;
+#define MAXR 64
+static WCHAR roots[MAXR][MAX_PATH]; static int nroots;
 static WCHAR cfg[MAX_PATH], svcCfg[MAX_PATH], exe[MAX_PATH], winDir[MAX_PATH];
 static int winDirLen;
 static NOTIFYICONDATAW nid;
 static HWND hwnd;
-static BOOL gaming;
+static BOOL gaming, ignoreWL, noConfirm;
 static DWORD mySession, myPid, killed;
 static HICON icoGame, icoNormal;
 static HANDLE dryLog;                                       // --dry-run: log instead of acting
@@ -61,8 +67,33 @@ static const WCHAR *LAUNCHERS[] = { L"explorer.exe", L"Taskmgr.exe", 0 };
 static BOOL inList(const WCHAR **l, const WCHAR *n) {
     for (; *l; l++) if (!lstrcmpiW(*l, n)) return TRUE; return FALSE;
 }
-static BOOL inWL(const WCHAR *n) {
-    for (int i = 0; i < nwl; i++) if (!lstrcmpiW(wl[i], n)) return TRUE; return FALSE;
+static int findWL(const WCHAR *n) {
+    for (int i = 0; i < nwl; i++) if (!lstrcmpiW(wl[i], n)) return i; return -1;
+}
+// Whitelisted game launchers: their children (your games) are always allowed.
+static const WCHAR *GAME_LAUNCHERS[] = {
+    L"steam.exe", L"EpicGamesLauncher.exe", L"RiotClientServices.exe", L"Battle.net.exe",
+    L"EADesktop.exe", L"GalaxyClient.exe", L"upc.exe", L"UbisoftConnect.exe", 0 };
+
+static BOOL imageDir(DWORD pid, WCHAR *out) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return FALSE;
+    DWORD n = MAX_PATH; BOOL ok = QueryFullProcessImageNameW(h, 0, out, &n);
+    CloseHandle(h);
+    if (!ok) return FALSE;
+    for (WCHAR *p = out + lstrlenW(out); p > out; p--) if (p[-1] == L'\\') { *p = 0; break; }
+    return TRUE;
+}
+static int addRoot(DWORD pid) {
+    WCHAR d[MAX_PATH];
+    if (!imageDir(pid, d)) return -1;
+    for (int i = 0; i < nroots; i++) if (!lstrcmpiW(roots[i], d)) return i;
+    if (nroots == MAXR) return -1;
+    lstrcpyW(roots[nroots], d); return nroots++;
+}
+static BOOL underRoot(DWORD pid, int r) {
+    WCHAR d[MAX_PATH]; int n = lstrlenW(roots[r]);
+    return imageDir(pid, d) && CompareStringOrdinal(d, min(lstrlenW(d), n), roots[r], n, TRUE) == CSTR_EQUAL && lstrlenW(d) >= n;
 }
 
 static void loadConfig(void) {
@@ -72,9 +103,13 @@ static void loadConfig(void) {
             "; ZenithOverdrive whitelist: one .exe per line. These (and anything they\r\n"
             "; launch) survive Gaming Mode. Add your game exe, mouse/keyboard software etc.\r\n"
             "; Lines starting with ; are comments. Save, then switch modes to reload.\r\n"
-            "Discord.exe\r\nSpotify.exe\r\nSpotifyLauncher.exe\r\nsteam.exe\r\nsteamwebhelper.exe\r\n"
+            "; Whitelisted apps keep their own helpers; anything else they open (e.g. a\r\n"
+            "; browser from a Discord link) is closed. Prefix with + to allow everything\r\n"
+            "; it launches (Steam/Epic/Riot etc. already work that way). Prefix with ~ to\r\n"
+            "; also trim its RAM every 30s in Gaming Mode.\r\n"
+            "~Discord.exe\r\n~Spotify.exe\r\nSpotifyLauncher.exe\r\nsteam.exe\r\n~steamwebhelper.exe\r\n"
             "ZenithOverdrive.exe\r\nZenithClipper.exe\r\nZenithClipper.Recorder.exe\r\n"
-            "; claude.exe\r\n; RobloxPlayerBeta.exe\r\n";
+            "; RobloxPlayerBeta.exe\r\n";
         f = CreateFileW(cfg, GENERIC_WRITE, 0, 0, CREATE_NEW, 0, 0);
         DWORD w; if (f != INVALID_HANDLE_VALUE) { WriteFile(f, def, sizeof def - 1, &w, 0); CloseHandle(f); }
         f = CreateFileW(cfg, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
@@ -88,16 +123,36 @@ static void loadConfig(void) {
         char c = *e; *e = 0;
         while (*p == ' ' || *p == '\t') p++;
         char *t = e; while (t > p && (t[-1] == ' ' || t[-1] == '\t')) *--t = 0;
-        if (*p && *p != ';') MultiByteToWideChar(CP_UTF8, 0, p, -1, wl[nwl++], 64);
+        if (*p && *p != ';') {
+            wlTrim[nwl] = wlLaunch[nwl] = 0;                 // ~name = trim RAM, +name = trust everything it launches
+            for (;; p++) { if (*p == '~') wlTrim[nwl] = 1; else if (*p == '+') wlLaunch[nwl] = 1; else break; }
+            MultiByteToWideChar(CP_UTF8, 0, p, -1, wl[nwl++], 64);
+        }
         p = c ? e + 1 : e;
     }
+}
+
+// Push idle memory of ~marked apps (Discord etc.) out of RAM. Skips whichever
+// app you're currently looking at so it never feels laggy.
+static void trimApps(void) {
+    DWORD fgPid = 0; GetWindowThreadProcessId(GetForegroundWindow(), &fgPid);
+    HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (s == INVALID_HANDLE_VALUE) return;
+    PROCESSENTRY32W pe = { sizeof pe };
+    for (BOOL ok = Process32FirstW(s, &pe); ok; ok = Process32NextW(s, &pe)) {
+        int i; for (i = 0; i < nwl; i++) if (wlTrim[i] && !lstrcmpiW(wl[i], pe.szExeFile)) break;
+        if (i == nwl || pe.th32ProcessID == fgPid || pe.th32ParentProcessID == fgPid) continue;
+        HANDLE h = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+        if (h) { SetProcessWorkingSetSize(h, (SIZE_T)-1, (SIZE_T)-1); CloseHandle(h); }
+    }
+    CloseHandle(s);
 }
 
 static int findKnown(DWORD pid) {
     for (int i = 0; i < nknown; i++) if (known[i].pid == pid) return i; return -1;
 }
 
-typedef struct { DWORD pid, ppid; WCHAR name[64]; BYTE st; } Cur;
+typedef struct { DWORD pid, ppid; WCHAR name[64]; BYTE st, root; } Cur;
 static Cur cur[MAXP]; static int ncur;
 
 static int findCur(DWORD pid) {
@@ -112,14 +167,25 @@ static BYTE decide(int i, BOOL initial, int depth) {
     DWORD sess = 0;
     if (c->pid == myPid || c->pid <= 4 || !ProcessIdToSessionId(c->pid, &sess) || sess != mySession)
         return c->st = S_IGNORE;
-    if (inWL(c->name)) return c->st = S_TRUST;
-    BYTE ps = S_NONE; const WCHAR *pname = 0;
+    if (!lstrcmpiW(c->name, L"ZenithOverdrive.exe"))
+        return c->st = S_TRUST;
+    int w = ignoreWL ? -1 : findWL(c->name);
+    if (w >= 0) {
+        if (wlLaunch[w] || inList(GAME_LAUNCHERS, c->name)) return c->st = S_TRUST;
+        int r = addRoot(c->pid);
+        if (r < 0) return c->st = S_TRUST;
+        c->root = (BYTE)r; return c->st = S_TRUSTDIR;
+    }
+    BYTE ps = S_NONE, proot = 0; const WCHAR *pname = 0;
     int pk = findKnown(c->ppid);
     int pc = findCur(c->ppid);
     if (pc >= 0) pname = cur[pc].name;
-    if (pk >= 0) ps = known[pk].st;
-    else if (pc >= 0 && depth < 32) ps = decide(pc, initial, depth + 1);
-    if (ps == S_TRUST) return c->st = S_TRUST;              // child of something allowed
+    if (pk >= 0) { ps = known[pk].st; proot = known[pk].root; }
+    else if (pc >= 0 && depth < 32) { ps = decide(pc, initial, depth + 1); proot = cur[pc].root; }
+    if (ps == S_TRUST) return c->st = S_TRUST;              // launched by you / a game launcher
+    if (ps == S_TRUSTDIR && underRoot(c->pid, proot)) {     // whitelisted app's own helper
+        c->root = proot; return c->st = S_TRUSTDIR;
+    }
     if (pname && !initial && inList(LAUNCHERS, pname))      // you launched it
         return c->st = S_TRUST;
     if (inList(SAFE, c->name)) return c->st = S_IGNORE;
@@ -260,6 +326,7 @@ static void scan(BOOL initial) {
         lstrcpynW(c->name, pe.szExeFile, 64);
         int k = findKnown(c->pid);
         c->st = (k >= 0 && known[k].ppid == c->ppid) ? known[k].st : S_NONE;
+        c->root = (k >= 0) ? known[k].root : 0;
     }
     CloseHandle(s);
     DWORD before = killed;
@@ -281,10 +348,48 @@ static void scan(BOOL initial) {
     nknown = 0;                                             // remember survivors only
     for (int i = 0; i < ncur; i++) {
         if (cur[i].st == S_DEAD) continue;
-        known[nknown].pid = cur[i].pid; known[nknown].ppid = cur[i].ppid; known[nknown++].st = cur[i].st;
+        known[nknown].pid = cur[i].pid; known[nknown].ppid = cur[i].ppid;
+        known[nknown].root = cur[i].root; known[nknown++].st = cur[i].st;
     }
     if (killed != before) updateTip();
     SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+}
+
+// ---- Close All: back to a clean desktop.
+static const WCHAR *CLOSEABLE_SAFE[] = {                    // Windows apps you open yourself
+    L"notepad.exe", L"Taskmgr.exe", L"SystemSettings.exe", L"WindowsTerminal.exe",
+    L"ApplicationFrameHost.exe", L"SnippingTool.exe", 0 };
+static int nclosed;
+static BOOL CALLBACK closeWin(HWND w, LPARAM l) {
+    (void)l;
+    if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
+    if (GetWindowLongW(w, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) return TRUE;
+    DWORD cloaked = 0; DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof cloaked);
+    if (cloaked) return TRUE;
+    DWORD pid; GetWindowThreadProcessId(w, &pid);
+    if (pid == myPid) return TRUE;
+    WCHAR cls[64]; GetClassNameW(w, cls, 64);
+    WCHAR name[MAX_PATH] = L""; HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (h) { DWORD n = MAX_PATH; QueryFullProcessImageNameW(h, 0, name, &n); CloseHandle(h); }
+    WCHAR *base = name; for (WCHAR *p = name; *p; p++) if (*p == L'\\') base = p + 1;
+    if (!lstrcmpiW(base, L"explorer.exe")) { if (lstrcmpW(cls, L"CabinetWClass")) return TRUE; }  // folders only, never the desktop/taskbar
+    else if (inList(SAFE, base) && !inList(CLOSEABLE_SAFE, base)) return TRUE;
+    if (dryLog) logw(L"WOULD CLOSE WINDOW  %s  [%s]\r\n", base, cls);
+    else PostMessageW(w, WM_CLOSE, 0, 0);
+    nclosed++;
+    return TRUE;
+}
+static void closeAll(void) {
+    if (!dryLog && !noConfirm && MessageBoxW(0, L"Close every app and go back to a clean desktop?\n\nUnsaved work in other apps will be lost.",
+                               L"ZenithOverdrive", MB_YESNO | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND) != IDYES) return;
+    nclosed = 0;
+    EnumWindows(closeWin, 0);
+    if (!dryLog) Sleep(3000);                               // let apps close themselves cleanly
+    loadConfig();
+    ignoreWL = TRUE; nknown = 0; nroots = 0; scan(TRUE); ignoreWL = FALSE;
+    if (dryLog) return;
+    if (!gaming) nknown = 0;                                // Normal Mode keeps no tracking
+    PostMessageW(FindWindowW(L"Shell_TrayWnd", 0), WM_COMMAND, 419, 0);   // minimize what's left
 }
 
 static void saveMode(void) {
@@ -295,9 +400,9 @@ static void saveMode(void) {
 }
 
 static void setMode(BOOL g) {
-    gaming = g; killed = 0; nknown = 0;
+    gaming = g; killed = 0; nknown = 0; nroots = 0;
     KillTimer(hwnd, TIMER_SCAN);
-    if (g) { loadConfig(); loadServices(); stopServices(); scan(TRUE); SetTimer(hwnd, TIMER_SCAN, SCAN_MS, 0); }
+    if (g) { loadConfig(); loadServices(); stopServices(); scan(TRUE); trimApps(); SetTimer(hwnd, TIMER_SCAN, SCAN_MS, 0); }
     else restoreServices();
     nid.hIcon = g ? icoGame : icoNormal;
     updateTip(); saveMode();
@@ -328,6 +433,8 @@ static void menu(void) {
     AppendMenuW(m, MF_STRING | (gaming ? MF_CHECKED : 0), ID_GAMING, L"Gaming Mode\tCtrl+Alt+G");
     AppendMenuW(m, MF_STRING | (!gaming ? MF_CHECKED : 0), ID_NORMAL, L"Normal Mode");
     AppendMenuW(m, MF_SEPARATOR, 0, 0);
+    AppendMenuW(m, MF_STRING, ID_CLOSEALL, L"Close All (clean desktop)");
+    AppendMenuW(m, MF_SEPARATOR, 0, 0);
     AppendMenuW(m, MF_STRING, ID_EDIT, L"Edit app whitelist...");
     AppendMenuW(m, MF_STRING, ID_EDITSVC, L"Edit services to stop...");
     AppendMenuW(m, MF_STRING | (startupOn() ? MF_CHECKED : 0), ID_STARTUP, L"Start with Windows");
@@ -343,6 +450,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_TIMER: {
         static int tick; scan(FALSE);
         if (++tick % 10 == 0) stopServices();               // keep them stopped
+        if (tick % 30 == 0) trimApps();
         return 0; }
     case WM_HOTKEY: setMode(!gaming); return 0;
     case WM_TRAY:
@@ -354,6 +462,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         case ID_GAMING: setMode(TRUE); break;
         case ID_NORMAL: setMode(FALSE); break;
         case ID_EDIT: loadConfig(); ShellExecuteW(0, L"open", L"notepad.exe", cfg, 0, SW_SHOW); break;
+        case ID_CLOSEALL: closeAll(); break;
         case ID_EDITSVC: loadServices(); ShellExecuteW(0, L"open", L"notepad.exe", svcCfg, 0, SW_SHOW); break;
         case ID_STARTUP: toggleStartup(); break;
         case ID_EXIT: if (gaming) restoreServices(); DestroyWindow(h); break;
@@ -367,7 +476,6 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, LPWSTR cmd, int show) {
     (void)hp; (void)cmd; (void)show;
-    if (CreateMutexW(0, TRUE, L"ZenithOverdrive.Single") && GetLastError() == ERROR_ALREADY_EXISTS) return 0;
     myPid = GetCurrentProcessId(); ProcessIdToSessionId(myPid, &mySession);
     GetModuleFileNameW(0, exe, MAX_PATH);
     lstrcpyW(cfg, exe);
@@ -384,6 +492,18 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, LPWSTR cmd, int show) {
         loadConfig(); loadServices(); stopServices(); scan(TRUE);
         CloseHandle(dryLog); return 0;
     }
+    if (wcsstr(GetCommandLineW(), L"--close-all-dry")) {    // test: log what Close All would do
+        WCHAR lp[MAX_PATH]; lstrcpyW(lp, cfg);
+        for (WCHAR *p = lp + lstrlenW(lp); p > lp; p--) if (p[-1] == L'\\') { lstrcpyW(p, L"close-all-dry.log"); break; }
+        dryLog = CreateFileW(lp, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
+        closeAll(); CloseHandle(dryLog); return 0;
+    }
+    if (wcsstr(GetCommandLineW(), L"--close-all")) {        // e.g. a desktop shortcut; --yes skips the prompt
+        noConfirm = wcsstr(GetCommandLineW(), L"--yes") != 0;
+        closeAll(); return 0;
+    }
+    if (wcsstr(GetCommandLineW(), L"--trim-now")) { loadConfig(); trimApps(); return 0; }
+    if (CreateMutexW(0, TRUE, L"ZenithOverdrive.Single") && GetLastError() == ERROR_ALREADY_EXISTS) return 0;
     WNDCLASSW wc = {0}; wc.lpfnWndProc = proc; wc.hInstance = hi; wc.lpszClassName = L"ZenithOverdrive";
     RegisterClassW(&wc);
     hwnd = CreateWindowW(wc.lpszClassName, L"ZenithOverdrive", 0, 0, 0, 0, 0, HWND_MESSAGE, 0, hi, 0);
