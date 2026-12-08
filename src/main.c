@@ -649,7 +649,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, LPWSTR cmd, int show) {
     }
     if (wcsstr(GetCommandLineW(), L"--trim-now")) { loadConfig(); trimApps(); return 0; }
     if (CreateMutexW(0, TRUE, L"ZenithOverdrive.Single") && GetLastError() == ERROR_ALREADY_EXISTS) return 0;
-    WNDCLASSW wc = {0}; wc.lpfnWndProc = proc; wc.hInstance = hi; wc.lpszClassName = L"ZenithOverdrive";
+    WNDCLASSW wc = {0}; wc.lpfnWndProc = proc; wc.hInstance = hi; wc.lpszClassName = L"ZenithOverdrive.Core";
     RegisterClassW(&wc);
     hwnd = CreateWindowW(wc.lpszClassName, L"ZenithOverdrive", 0, 0, 0, 0, 0, HWND_MESSAGE, 0, hi, 0);
 
