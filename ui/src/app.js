@@ -37,7 +37,7 @@ async function saveSettings(s) {
 function nav() {
   $('#nav').innerHTML = PAGES.map(([k, l, ic]) => `<button class="${k === page ? 'on' : ''}" data-page="${k}">${I(IC[ic])}${l}</button>`).join('') + `<span class="grow"></span><span class="ver">ZenithOverdrive ${esc(status.version || '1.2.0')}</span>`;
 }
-async function go(p) { page = p; nav(); $('#view').scrollTop = 0; await VIEWS[p](); }
+async function go(p) { if (p !== page) PREVIEW = ''; page = p; nav(); $('#view').scrollTop = 0; await VIEWS[p](); }
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-page]'); if (b) go(b.dataset.page); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.querySelector('.key.rec')) win.close(); });
 $('#wclose').onclick = () => win.close(); $('#wmin').onclick = () => win.minimize();
@@ -56,8 +56,10 @@ const ago = (t) => dur(Date.now() / 1000 - t) + ' ago';
 let wasGaming = null;
 function ignite() { document.body.classList.remove('ignite'); void document.body.offsetWidth; document.body.classList.add('ignite'); setTimeout(() => document.body.classList.remove("ignite"), 1700); }
 // ---- Overview ----
+let PREVIEW = '';   // kept across the 4-second refresh so the preview stays put
 async function home() {
   await refreshStatus();
+  const keepY = $('#view').scrollTop;
   const g = alive && status.gaming;
   if (wasGaming === false && g) setTimeout(ignite, 50); wasGaming = !!g;
   const closed = status.closed || 0, freed = status.freedMB || 0, stopped = (status.stopped || []).length;
@@ -80,9 +82,13 @@ async function home() {
     const log = await invoke('read', { name: 'dry-run.log' }), kill = [], prot = [], svc = [];
     for (const l of lines(log)) { if (l.startsWith('WOULD KILL')) kill.push(l.slice(10).trim()); else if (l.startsWith('SERVICE')) svc.push(l.slice(7).trim()); }
     const nm = (l) => esc(l.split('  ')[0]);
-    $('#prev').innerHTML = `<div class="card"><h2>If you started Gaming Mode now</h2><p class="lead">Nothing was closed. This is only a preview.</p><div class="cols"><div><b>${kill.length} apps would close</b>${[...new Set(kill.map((l) => l.split(' (pid')[0]))].map((n) => `<div class="row"><div class="grow">${esc(n)}</div></div>`).join('') || '<p class="list-empty">None.</p>'}</div><div><b>Services</b>${svc.map((l) => `<div class="row"><div class="grow mono">${esc(l)}</div></div>`).join('') || '<p class="list-empty">None listed.</p>'}</div></div></div>`;
+    const apps = [...new Set(kill.map((l) => l.split(' (pid')[0].trim()))]; await learn(apps);
+    PREVIEW = `<div class="card"><h2>If you started Gaming Mode now <button class="x" id="prevx" aria-label="Close preview" style="float:right">${I(IC.x)}</button></h2><p class="lead">Nothing was closed. This is only a preview.</p><div class="cols"><div><b>${apps.length} apps would close</b>${apps.map((n) => `<div class="row app">${appIcon(byName(n))}<div class="grow"><b>${esc(byName(n).title || n.replace(/\.exe$/i, ''))}</b><small>${esc(n)}</small></div></div>`).join('') || '<p class="list-empty">None.</p>'}</div><div><b>Services</b>${svc.map((l) => `<div class="row"><div class="grow mono">${esc(l)}</div></div>`).join('') || '<p class="list-empty">None listed.</p>'}</div></div></div>`;
+    $('#prev').innerHTML = PREVIEW; $('#prevx').onclick = () => { PREVIEW = ''; $('#prev').innerHTML = ''; };
     $('#prev').scrollIntoView({ behavior: 'smooth' });
   };
+  if (PREVIEW && $('#prev')) { $('#prev').innerHTML = PREVIEW; $('#prevx').onclick = () => { PREVIEW = ''; $('#prev').innerHTML = ''; }; }
+  $('#view').scrollTop = keepY;
   clearTimeout(home.t); home.t = setTimeout(() => page === 'home' && home(), 4000);
 }
 
