@@ -60,7 +60,7 @@
 
   async function report(err, opt = {}) {
     try {
-      if (st.never) return;
+      if (st.never || navigator.webdriver) return;   // automated tests never see the prompt
       const r = await build(err, opt), k = r.message + '|' + (r.stack.split('\n')[1] || '');
       if (seen.has(k) || seen.size > 20) return; seen.add(k);
       if (st.always) { await post(r); return; }
