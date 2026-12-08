@@ -12,6 +12,7 @@
 #include <psapi.h>
 #include <time.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define WM_TRAY     (WM_APP + 1)
 #define ID_GAMING   1
@@ -617,6 +618,21 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, msg, w, l);
 }
 
+// Crash reports: if the tray app ever crashes, write what happened next to it; the settings app offers to send it
+static LONG WINAPI onCrash(EXCEPTION_POINTERS *ep) {
+    WCHAR p[MAX_PATH]; wsprintfW(p, L"%scrash-core.json", dir);
+    HANDLE h = CreateFileW(p, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+    if (h != INVALID_HANDLE_VALUE) {
+        char b[512]; HMODULE m = 0; char mod[MAX_PATH] = "?";
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ep->ExceptionRecord->ExceptionAddress, &m);
+        if (m) { GetModuleFileNameA(m, mod, MAX_PATH); char *s = strrchr(mod, '\\'); if (s) memmove(mod, s + 1, strlen(s)); }
+        int n = wsprintfA(b, "{\"code\":\"0x%08lX\",\"module\":\"%s\",\"offset\":\"0x%lX\",\"gaming\":%d,\"version\":\"%ls\"}", ep->ExceptionRecord->ExceptionCode, mod,
+            (unsigned long)((ULONG_PTR)ep->ExceptionRecord->ExceptionAddress - (ULONG_PTR)m), gaming ? 1 : 0, OD_VERSION);
+        DWORD w; WriteFile(h, b, n, &w, 0); CloseHandle(h);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, LPWSTR cmd, int show) {
     (void)hp; (void)cmd; (void)show;
     myPid = GetCurrentProcessId(); ProcessIdToSessionId(myPid, &mySession);
@@ -627,6 +643,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, LPWSTR cmd, int show) {
     for (WCHAR *p = svcCfg + lstrlenW(svcCfg); p > svcCfg; p--) if (p[-1] == L'\\') { lstrcpyW(p, L"services.txt"); break; }
     lstrcpyW(dir, exe); for (WCHAR *p = dir + lstrlenW(dir); p > dir; p--) if (p[-1] == L'\\') { *p = 0; break; }
     wsprintfW(setCfg, L"%ssettings.ini", dir); wsprintfW(gameCfg, L"%sgames.txt", dir); wsprintfW(statusPath, L"%sstatus.json", dir);
+    SetUnhandledExceptionFilter(onCrash);
     winDirLen = GetSystemWindowsDirectoryW(winDir, MAX_PATH);
     if (winDirLen && winDir[winDirLen - 1] != L'\\') { winDir[winDirLen++] = L'\\'; winDir[winDirLen] = 0; }
 

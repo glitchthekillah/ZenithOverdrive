@@ -105,3 +105,8 @@ body.liquid .blobs{display:none}
 .cols>*{min-width:0}.row .grow{min-width:0}.row .grow b,.row .grow small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row.svc .pill{flex:none}.pill.on{background:rgba(var(--g-rgb),.16);color:var(--g)}
 details.idle{margin-top:8px}details.idle summary{cursor:pointer;color:var(--muted,#8a948e);font-size:13px;padding:8px 0;list-style:none}details.idle summary::before{content:"+ "}details.idle[open] summary::before{content:"- "}
+/* Lighter effects (Settings > Look > Effects, or switched on by itself when this window runs slowly) */
+body.lowfx *,body.lowfx *::before,body.lowfx *::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+body.lowfx .card,body.lowfx .side{background:rgba(14,18,16,.96)}
+.fxnote{position:fixed;right:20px;bottom:20px;z-index:50;max-width:400px;padding:16px 18px;border-radius:16px;background:#0e1311;border:1px solid var(--line);box-shadow:0 24px 50px -20px #000;opacity:0;transform:translateY(16px);pointer-events:none;transition:opacity .25s,transform .25s}
+.fxnote.on{opacity:1;transform:none;pointer-events:auto}.fxnote p{margin:0 0 12px;line-height:1.5}.fxnote div{display:flex;gap:8px;justify-content:flex-end}
