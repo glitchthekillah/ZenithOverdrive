@@ -52,7 +52,9 @@ fn describe(path: &str) -> (String, String) {
             let q = wide(&format!("\\StringFileInfo\\{:04x}{:04x}\\{}", l, c, key)); let mut v: *mut std::ffi::c_void = std::ptr::null_mut(); let mut vl = 0u32;
             if VerQueryValueW(buf.as_ptr() as _, q.as_ptr(), &mut v, &mut vl) != 0 && vl > 1 {
                 let s = String::from_utf16_lossy(std::slice::from_raw_parts(v as *const u16, vl as usize - 1)).trim().to_string();
-                if !s.is_empty() { return Some(s); }
+                // Some apps ship junk in their description (control characters, half-decoded text): skip it
+                let clean = !s.is_empty() && s.chars().all(|c| !c.is_control() && c != '\u{FFFD}') && s.chars().filter(|c| c.is_alphanumeric()).count() * 2 >= s.chars().count();
+                if clean { return Some(s); }
             } } }
         None
     }
@@ -105,6 +107,34 @@ fn describe(path: &str) -> (String, String) {
     v.sort_by(|a, b| a.display.to_lowercase().cmp(&b.display.to_lowercase())); v
 }
 
+// Icon and name for apps that aren't running: find them through Windows' list of installed programs
+#[derive(serde::Serialize)] struct Known { name: String, title: String, icon: String }
+#[tauri::command] fn app_info(names: Vec<String>) -> Vec<Known> {
+    let mut found: std::collections::HashMap<String, String> = Default::default();
+    #[cfg(windows)] {
+        use winreg::{enums::*, RegKey};
+        let roots = [(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"), (HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"), (HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall")];
+        let want: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
+        for (hive, path) in roots {
+            let Ok(k) = RegKey::predef(hive).open_subkey(path) else { continue };
+            for sub in k.enum_keys().flatten() {
+                let Ok(e) = k.open_subkey(&sub) else { continue };
+                let mut cands: Vec<PathBuf> = Vec::new();
+                if let Ok(i) = e.get_value::<String, _>("DisplayIcon") { cands.push(PathBuf::from(i.split(',').next().unwrap_or("").trim_matches('"'))); }
+                if let Ok(l) = e.get_value::<String, _>("InstallLocation") { let l = PathBuf::from(l.trim_matches('"')); for n in &names { cands.push(l.join(n)); } }
+                for c in cands { if let Some(f) = c.file_name().map(|f| f.to_string_lossy().to_lowercase()) { if want.contains(&f) && c.exists() { found.entry(f).or_insert(c.to_string_lossy().to_string()); } } }
+            }
+        }
+        // Next to this app (Zenith apps installed side by side) and in the usual per-user install folder
+        let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+        for n in &names { let l = n.to_lowercase(); if found.contains_key(&l) { continue; }
+            let stem = n.trim_end_matches(".exe").trim_end_matches(".EXE");
+            for c in [dir().join(n), PathBuf::from(&local).join("Programs").join(stem).join(n), PathBuf::from(&local).join(stem).join(n)] { if c.exists() { found.insert(l.clone(), c.to_string_lossy().to_string()); break; } }
+        }
+    }
+    names.into_iter().filter_map(|n| { let p = found.get(&n.to_lowercase())?; let (title, icon) = describe(p); Some(Known { name: n, title, icon }) }).collect()
+}
+
 // 1 Gaming, 2 Normal, 3 reload settings, 4 Close All, 5 trim RAM, 6 preview (dry run), 7 start with Windows on/off
 #[tauri::command] fn send(cmd: u32) -> bool {
     #[cfg(windows)] unsafe {
@@ -132,7 +162,7 @@ fn describe(path: &str) -> (String, String) {
     #[cfg(windows)] unsafe {
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
         let p: Vec<u16> = exe.to_string_lossy().encode_utf16().chain(Some(0)).collect();
-        let op: Vec<u16> = "open\0".encode_utf16().collect();
+        let op: Vec<u16> = "runas\0".encode_utf16().collect();   // it needs admin to pause services; ask Windows up front
         return ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), p.as_ptr(), std::ptr::null(), std::ptr::null(), 1) as isize > 32;
     }
     #[allow(unreachable_code)] false
@@ -150,7 +180,7 @@ fn main() {
             use tauri::Manager;
             if let Some(w) = app.get_webview_window("main") { let _ = w.unminimize(); let _ = w.show(); let _ = w.set_focus(); }
         }))
-        .invoke_handler(tauri::generate_handler![read, write, processes, services, send, core_running, start_core, startup_on])
+        .invoke_handler(tauri::generate_handler![read, write, processes, app_info, services, send, core_running, start_core, startup_on])
         .run(tauri::generate_context!())
         .expect("ZenithOverdrive app failed to start");
 }
