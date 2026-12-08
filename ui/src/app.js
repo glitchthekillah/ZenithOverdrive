@@ -177,12 +177,15 @@ async function svc() {
 // ---- Zenith apps ----
 async function zen() {
   const s = await readSettings();
-  const t = (k, title, sub) => `<label class="tog"><input type="checkbox" data-k="${k}" ${s[k] === '1' ? 'checked' : ''}><span class="sw"></span><span><b>${title}</b><small>${sub}</small></span></label>`;
+  // Each switch shows the logos of the Zenith apps it's about
+  const L = (names) => `<span class="zlogos">${names.map((n) => `<img src="logos/${n}.png" alt="" draggable="false">`).join('')}</span>`;
+  const t = (k, title, sub, logos = []) => `<label class="tog"><input type="checkbox" data-k="${k}" ${s[k] === '1' ? 'checked' : ''}><span class="sw"></span><span class="grow"><b>${title}</b><small>${sub}</small></span>${logos.length ? L(logos) : ''}</label>`;
   $('#view').innerHTML = `<h1>Zenith apps</h1><p class="lead">How Gaming Mode treats your other Zenith apps. To install, update or launch them, use Zenith Hub.</p>
+    <div class="zfamily">${['zenith', 'clipper', 'tracker', 'tales', 'hub'].map((n) => `<img src="logos/${n}.png" alt="" draggable="false">`).join('')}</div>
     <div class="note">${I(IC.info)}<span>By default the Zenith Tracker and ZenithClipper keep running, so your plays are logged and you can still clip. Other Zenith apps close until you're done gaming.</span></div>
-    <div class="card">${t('KeepTracker', 'Keep the Zenith Tracker running', 'Songs you play while gaming still land on your Catalogued profile.')}
-      ${t('KeepClipper', 'Keep ZenithClipper running', 'So you can save clips of your game.')}
-      ${t('CloseOtherZenithApps', 'Close other Zenith apps', 'Zenith, Zenith Tales and the rest close in Gaming Mode, like any app you didn\'t open. Turn this off to keep them all.')}
+    <div class="card">${t('KeepTracker', 'Keep the Zenith Tracker running', 'Songs you play while gaming still land on your Catalogued profile.', ['tracker'])}
+      ${t('KeepClipper', 'Keep ZenithClipper running', 'So you can save clips of your game.', ['clipper'])}
+      ${t('CloseOtherZenithApps', 'Close other Zenith apps', 'Zenith, Zenith Tales and the rest close in Gaming Mode, like any app you didn\'t open. Turn this off to keep them all.', ['zenith', 'tales', 'hub'])}
       ${t('QuietZenithApps', 'Ask Zenith apps to go quiet', 'Zenith apps that stay open pause heavy background work (library scans, downloads, image caching) until Gaming Mode ends.')}
       ${t('Notifications', 'Tell me when Zenith apps are closed', 'A small notification the first time it happens in a session.')}</div>`;
   $$('[data-k]').forEach((c) => (c.onchange = async () => { s[c.dataset.k] = c.checked ? '1' : '0'; await saveSettings(s); toast('Saved'); }));
