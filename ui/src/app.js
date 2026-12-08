@@ -181,7 +181,7 @@ async function zen() {
   const L = (names) => `<span class="zlogos">${names.map((n) => `<img src="logos/${n}.png" alt="" draggable="false">`).join('')}</span>`;
   const t = (k, title, sub, logos = []) => `<label class="tog"><input type="checkbox" data-k="${k}" ${s[k] === '1' ? 'checked' : ''}><span class="sw"></span><span class="grow"><b>${title}</b><small>${sub}</small></span>${logos.length ? L(logos) : ''}</label>`;
   $('#view').innerHTML = `<h1>Zenith apps</h1><p class="lead">How Gaming Mode treats your other Zenith apps. To install, update or launch them, use Zenith Hub.</p>
-    <div class="zfamily">${['zenith', 'clipper', 'tracker', 'tales', 'hub'].map((n) => `<img src="logos/${n}.png" alt="" draggable="false">`).join('')}</div>
+    <div class="zfamily">${[['zenith', 'Zenith'], ['clipper', 'ZenithClipper'], ['tracker', 'Zenith Tracker'], ['tales', 'Zenith Tales'], ['hub', 'Zenith Hub']].map(([n, name]) => `<figure><img src="logos/${n}.png" alt="" draggable="false"><figcaption>${name}</figcaption></figure>`).join('')}</div>
     <div class="note">${I(IC.info)}<span>By default the Zenith Tracker and ZenithClipper keep running, so your plays are logged and you can still clip. Other Zenith apps close until you're done gaming.</span></div>
     <div class="card">${t('KeepTracker', 'Keep the Zenith Tracker running', 'Songs you play while gaming still land on your Catalogued profile.', ['tracker'])}
       ${t('KeepClipper', 'Keep ZenithClipper running', 'So you can save clips of your game.', ['clipper'])}
