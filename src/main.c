@@ -9,6 +9,9 @@
 #include <winsvc.h>
 #include <wchar.h>
 #include <dwmapi.h>
+#include <psapi.h>
+#include <time.h>
+#include <stdlib.h>
 
 #define WM_TRAY     (WM_APP + 1)
 #define ID_GAMING   1
@@ -19,6 +22,11 @@
 #define ID_HOTKEY   6
 #define ID_EDITSVC  7
 #define ID_CLOSEALL 8
+#define ID_UI       9
+#define ID_UIHOT    10
+#define TIMER_AUTO  2
+#define AUTO_MS     3000
+#define OD_VERSION  L"1.2.0"
 #define TIMER_SCAN  1
 #define SCAN_MS     1000
 #define MAXP        4096
@@ -41,6 +49,13 @@ static HWND hwnd;
 static BOOL gaming, ignoreWL, noConfirm;
 static DWORD mySession, myPid, killed;
 static HICON icoGame, icoNormal;
+static WCHAR dir[MAX_PATH], setCfg[MAX_PATH], gameCfg[MAX_PATH], statusPath[MAX_PATH];
+static HANDLE hQuiet;                                       // Local\ZenithGamingMode: set while gaming, so Zenith apps go quiet
+static BOOL autoOn, toldZenith; static DWORD since, autoIdle;
+static unsigned long long freedBytes;
+typedef struct { WCHAR name[64]; DWORD mb, t; } Gone; static Gone gone[32]; static int ngone, gonePos;
+// settings.ini (written by the ZenithOverdrive app; all optional)
+static struct { int keepTracker, keepClipper, closeZenith, quiet, autoGaming, notify; UINT gMod, gKey, uMod, uKey; } S = { 1, 1, 1, 1, 1, 1, MOD_CONTROL | MOD_ALT, 'G', MOD_CONTROL | MOD_ALT, 'O' };
 static HANDLE dryLog;                                       // --dry-run: log instead of acting
 static void logw(const WCHAR *fmt, ...) {
     if (!dryLog) return;
@@ -75,6 +90,13 @@ static const WCHAR *GAME_LAUNCHERS[] = {
     L"steam.exe", L"EpicGamesLauncher.exe", L"RiotClientServices.exe", L"Battle.net.exe",
     L"EADesktop.exe", L"GalaxyClient.exe", L"upc.exe", L"UbisoftConnect.exe", 0 };
 
+// Zenith apps. Overdrive itself, the Hub and its own window always stay. The Tracker and ZenithClipper stay by
+// default (you want plays and clips while gaming). Other Zenith apps close in Gaming Mode unless you turn that off.
+static const WCHAR *ZEN_SELF[] = { L"ZenithOverdrive.exe", L"ZenithOverdrive-UI.exe", L"zenithoverdrive-ui.exe", L"ZenithHub.exe", L"zenith-hub.exe", 0 };
+static const WCHAR *ZEN_TRACKER[] = { L"ZenithTracker.exe", L"zenith-tracker.exe", 0 };
+static const WCHAR *ZEN_CLIPPER[] = { L"ZenithClipper.exe", L"ZenithClipper.Recorder.exe", L"ZenithClipper.Gui.exe", 0 };
+static BOOL isZenith(const WCHAR *n) { return CompareStringOrdinal(n, 6, L"zenith", 6, TRUE) == CSTR_EQUAL; }
+
 static BOOL imageDir(DWORD pid, WCHAR *out) {
     HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!h) return FALSE;
@@ -94,6 +116,66 @@ static int addRoot(DWORD pid) {
 static BOOL underRoot(DWORD pid, int r) {
     WCHAR d[MAX_PATH]; int n = lstrlenW(roots[r]);
     return imageDir(pid, d) && CompareStringOrdinal(d, min(lstrlenW(d), n), roots[r], n, TRUE) == CSTR_EQUAL && lstrlenW(d) >= n;
+}
+
+// "Ctrl+Alt+G" style keys
+static void parseKey(const char *v, UINT *mod, UINT *key) {
+    UINT m = 0, k = 0; char t[32]; int n = 0;
+    for (const char *p = v;; p++) {
+        if (*p == '+' || !*p) { t[n] = 0;
+            if (!lstrcmpiA(t, "ctrl")) m |= MOD_CONTROL; else if (!lstrcmpiA(t, "alt")) m |= MOD_ALT; else if (!lstrcmpiA(t, "shift")) m |= MOD_SHIFT; else if (!lstrcmpiA(t, "win")) m |= MOD_WIN;
+            else if (n == 1) k = (UINT)CharUpperA((LPSTR)(INT_PTR)(unsigned char)t[0]);
+            else if ((t[0] == 'F' || t[0] == 'f') && n <= 3) { int f = atoi(t + 1); if (f >= 1 && f <= 24) k = VK_F1 + f - 1; }
+            n = 0; if (!*p) break; }
+        else if (*p != ' ' && n < 31) t[n++] = *p;
+    }
+    if (m && k) { *mod = m; *key = k; }
+}
+static void loadSettings(void) {
+    HANDLE f = CreateFileW(setCfg, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+    if (f == INVALID_HANDLE_VALUE) return;
+    static char buf[4096]; DWORD r = 0; ReadFile(f, buf, sizeof buf - 1, &r, 0); CloseHandle(f); buf[r] = 0;
+    for (char *p = buf; *p;) {
+        char *e = p; while (*e && *e != '\r' && *e != '\n') e++;
+        char c = *e; *e = 0; char *eq = p; while (*eq && *eq != '=') eq++;
+        if (*eq && *p != ';' && *p != '[') { *eq = 0; char *v = eq + 1; int b = *v == '1' || !lstrcmpiA(v, "true");
+            if (!lstrcmpiA(p, "KeepTracker")) S.keepTracker = b; else if (!lstrcmpiA(p, "KeepClipper")) S.keepClipper = b;
+            else if (!lstrcmpiA(p, "CloseOtherZenithApps")) S.closeZenith = b; else if (!lstrcmpiA(p, "QuietZenithApps")) S.quiet = b;
+            else if (!lstrcmpiA(p, "AutoGamingMode")) S.autoGaming = b; else if (!lstrcmpiA(p, "Notifications")) S.notify = b;
+            else if (!lstrcmpiA(p, "GamingHotkey")) parseKey(v, &S.gMod, &S.gKey); else if (!lstrcmpiA(p, "AppHotkey")) parseKey(v, &S.uMod, &S.uKey); }
+        p = c ? e + 1 : e;
+    }
+}
+// Games that switch Gaming Mode on by themselves when they start (games.txt, one .exe per line)
+static WCHAR games[MAXW][64]; static int ngames;
+static void loadGames(void) {
+    ngames = 0; HANDLE f = CreateFileW(gameCfg, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+    if (f == INVALID_HANDLE_VALUE) return;
+    static char buf[8192]; DWORD r = 0; ReadFile(f, buf, sizeof buf - 1, &r, 0); CloseHandle(f); buf[r] = 0;
+    for (char *p = buf; *p && ngames < MAXW;) {
+        char *e = p; while (*e && *e != '\r' && *e != '\n') e++;
+        char c = *e; *e = 0; while (*p == ' ') p++;
+        if (*p && *p != ';') MultiByteToWideChar(CP_UTF8, 0, p, -1, games[ngames++], 64);
+        p = c ? e + 1 : e;
+    }
+}
+static WCHAR stopped[MAXW][64]; static int nstopped;
+// status.json: what the ZenithOverdrive app shows (mode, what was closed, RAM freed, services stopped)
+static void jstr(char **o, const WCHAR *w) {
+    char u[256]; WideCharToMultiByte(CP_UTF8, 0, w, -1, u, sizeof u, 0, 0); *(*o)++ = '"';
+    for (char *p = u; *p; p++) { if (*p == '"' || *p == '\\') *(*o)++ = '\\'; *(*o)++ = *p; } *(*o)++ = '"';
+}
+static void writeStatus(void) {
+    static char b[16384]; char *o = b;
+    o += wsprintfA(o, "{\"version\":\"1.2.0\",\"gaming\":%d,\"auto\":%d,\"since\":%lu,\"closed\":%lu,\"freedMB\":%lu,\"recent\":[",
+        gaming, autoOn, since, killed, (DWORD)(freedBytes >> 20));
+    for (int i = 0; i < ngone; i++) { Gone *g = &gone[(gonePos - 1 - i + 32) % 32]; if (i) *o++ = ',';
+        o += wsprintfA(o, "{\"name\":"); jstr(&o, g->name); o += wsprintfA(o, ",\"mb\":%lu,\"t\":%lu}", g->mb, g->t); }
+    o += wsprintfA(o, "],\"stopped\":[");
+    for (int i = 0; i < nstopped; i++) { if (i) *o++ = ','; jstr(&o, stopped[i]); }
+    o += wsprintfA(o, "]}");
+    HANDLE f = CreateFileW(statusPath, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
+    DWORD w; if (f != INVALID_HANDLE_VALUE) { WriteFile(f, b, (DWORD)(o - b), &w, 0); CloseHandle(f); }
 }
 
 static void loadConfig(void) {
@@ -167,7 +249,8 @@ static BYTE decide(int i, BOOL initial, int depth) {
     DWORD sess = 0;
     if (c->pid == myPid || c->pid <= 4 || !ProcessIdToSessionId(c->pid, &sess) || sess != mySession)
         return c->st = S_IGNORE;
-    if (!lstrcmpiW(c->name, L"ZenithOverdrive.exe"))
+    if (inList(ZEN_SELF, c->name) || (S.keepTracker && inList(ZEN_TRACKER, c->name)) ||
+        (S.keepClipper && inList(ZEN_CLIPPER, c->name)) || (!S.closeZenith && isZenith(c->name)))
         return c->st = S_TRUST;
     int w = ignoreWL ? -1 : findWL(c->name);
     if (w >= 0) {
@@ -220,7 +303,6 @@ static const WCHAR *SVC_NEVER[] = {
     L"FACEIT", L"NVDisplay.ContainerLocalSystem", L"AMD External Events Utility", L"Steam Client Service",
     L"WdiServiceHost", L"DispBrokerDesktopSvc", L"DeviceAssociationService", L"DsmSvc", 0 };
 static WCHAR svcs[MAXW][64]; static int nsvcs;
-static WCHAR stopped[MAXW][64]; static int nstopped;
 
 static void loadServices(void) {
     HANDLE f = CreateFileW(svcCfg, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
@@ -341,7 +423,19 @@ static void scan(BOOL initial) {
             if (h) CloseHandle(h);
             continue;
         }
-        if (safeToKill(cur[i].pid, &h) && TerminateProcess(h, 0)) killed++;
+        PROCESS_MEMORY_COUNTERS pmc = { sizeof pmc }; SIZE_T ws = 0;
+        if (safeToKill(cur[i].pid, &h)) { if (K32GetProcessMemoryInfo(h, &pmc, sizeof pmc)) ws = pmc.WorkingSetSize; }
+        if (h && TerminateProcess(h, 0)) {
+            killed++; freedBytes += ws;
+            Gone *g = &gone[gonePos]; lstrcpynW(g->name, cur[i].name, 64); g->mb = (DWORD)(ws >> 20); g->t = (DWORD)time(0);
+            gonePos = (gonePos + 1) % 32; if (ngone < 32) ngone++;
+            if (isZenith(cur[i].name) && !toldZenith && S.notify) {
+                toldZenith = TRUE; nid.uFlags |= NIF_INFO; nid.dwInfoFlags = NIIF_INFO;
+                lstrcpyW(nid.szInfoTitle, L"Zenith apps closed for gaming");
+                lstrcpyW(nid.szInfo, L"Zenith apps you weren't using were closed. The Tracker and ZenithClipper keep running. Change this in ZenithOverdrive (Ctrl+Alt+O) > Zenith apps.");
+                Shell_NotifyIconW(NIM_MODIFY, &nid); nid.uFlags &= ~NIF_INFO;
+            }
+        }
         else cur[i].st = S_IGNORE;                          // system/protected: leave it
         if (h) CloseHandle(h);
     }
@@ -351,7 +445,7 @@ static void scan(BOOL initial) {
         known[nknown].pid = cur[i].pid; known[nknown].ppid = cur[i].ppid;
         known[nknown].root = cur[i].root; known[nknown++].st = cur[i].st;
     }
-    if (killed != before) updateTip();
+    if (killed != before) { updateTip(); writeStatus(); }
     SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
 }
 
@@ -400,12 +494,17 @@ static void saveMode(void) {
 }
 
 static void setMode(BOOL g) {
-    gaming = g; killed = 0; nknown = 0; nroots = 0;
+    gaming = g; killed = 0; nknown = 0; nroots = 0; freedBytes = 0; ngone = gonePos = 0; toldZenith = FALSE; since = (DWORD)time(0);
+    if (!g) autoOn = FALSE;
+    loadSettings();
+    // Tell Zenith apps to go quiet (pause scans, downloads, image caching) while gaming
+    if (hQuiet) { if (g && S.quiet) SetEvent(hQuiet); else ResetEvent(hQuiet); }
+    HKEY zk; if (!RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Zenith", 0, 0, 0, KEY_WRITE, 0, &zk, 0)) { DWORD q = g && S.quiet; RegSetValueExW(zk, L"GamingMode", 0, REG_DWORD, (BYTE*)&q, 4); RegCloseKey(zk); }
     KillTimer(hwnd, TIMER_SCAN);
     if (g) { loadConfig(); loadServices(); stopServices(); scan(TRUE); trimApps(); SetTimer(hwnd, TIMER_SCAN, SCAN_MS, 0); }
     else restoreServices();
     nid.hIcon = g ? icoGame : icoNormal;
-    updateTip(); saveMode();
+    updateTip(); saveMode(); writeStatus();
     SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
 }
 
@@ -428,12 +527,38 @@ static void toggleStartup(void) {
     runHidden(a);
 }
 
+// The ZenithOverdrive app: only runs while it's open, so it costs nothing the rest of the time
+static void openUI(void) {
+    WCHAR ui[MAX_PATH]; wsprintfW(ui, L"%sZenithOverdrive-UI.exe", dir);
+    if (GetFileAttributesW(ui) == INVALID_FILE_ATTRIBUTES) { MessageBoxW(0, L"ZenithOverdrive-UI.exe isn't next to ZenithOverdrive.exe. Download both from the latest release.", L"ZenithOverdrive", MB_ICONINFORMATION | MB_TOPMOST); return; }
+    ShellExecuteW(0, L"open", ui, 0, dir, SW_SHOWNORMAL);
+}
+static void registerKeys(void) {
+    UnregisterHotKey(hwnd, ID_HOTKEY); UnregisterHotKey(hwnd, ID_UIHOT);
+    RegisterHotKey(hwnd, ID_HOTKEY, S.gMod | MOD_NOREPEAT, S.gKey);
+    RegisterHotKey(hwnd, ID_UIHOT, S.uMod | MOD_NOREPEAT, S.uKey);
+}
+// Auto Gaming Mode: a game from games.txt starts -> Gaming Mode; all of them closed for a while -> back to Normal
+static void autoCheck(void) {
+    if (!S.autoGaming || !ngames || (gaming && !autoOn)) return;
+    HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); if (s == INVALID_HANDLE_VALUE) return;
+    PROCESSENTRY32W pe = { sizeof pe }; BOOL found = FALSE;
+    for (BOOL ok = Process32FirstW(s, &pe); ok && !found; ok = Process32NextW(s, &pe))
+        for (int i = 0; i < ngames; i++) if (!lstrcmpiW(games[i], pe.szExeFile)) { found = TRUE; break; }
+    CloseHandle(s);
+    if (found && !gaming) { setMode(TRUE); autoOn = TRUE; autoIdle = 0; writeStatus(); }
+    else if (!found && autoOn && (autoIdle += AUTO_MS) >= 15000) setMode(FALSE);
+    else if (found) autoIdle = 0;
+}
+
 static void menu(void) {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING | (gaming ? MF_CHECKED : 0), ID_GAMING, L"Gaming Mode\tCtrl+Alt+G");
     AppendMenuW(m, MF_STRING | (!gaming ? MF_CHECKED : 0), ID_NORMAL, L"Normal Mode");
     AppendMenuW(m, MF_SEPARATOR, 0, 0);
     AppendMenuW(m, MF_STRING, ID_CLOSEALL, L"Close All (clean desktop)");
+    AppendMenuW(m, MF_SEPARATOR, 0, 0);
+    AppendMenuW(m, MF_STRING | MF_DEFAULT, ID_UI, L"Open ZenithOverdrive...\tCtrl+Alt+O");
     AppendMenuW(m, MF_SEPARATOR, 0, 0);
     AppendMenuW(m, MF_STRING, ID_EDIT, L"Edit app whitelist...");
     AppendMenuW(m, MF_STRING, ID_EDITSVC, L"Edit services to stop...");
@@ -448,19 +573,36 @@ static void menu(void) {
 static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     switch (msg) {
     case WM_TIMER: {
+        if (w == TIMER_AUTO) { autoCheck(); return 0; }
         static int tick; scan(FALSE);
         if (++tick % 10 == 0) stopServices();               // keep them stopped
         if (tick % 30 == 0) trimApps();
         return 0; }
-    case WM_HOTKEY: setMode(!gaming); return 0;
+    case WM_HOTKEY: if (w == ID_UIHOT) openUI(); else { setMode(!gaming); autoOn = FALSE; } return 0;
+    case WM_COPYDATA: {                                    // commands from the ZenithOverdrive app
+        COPYDATASTRUCT *cd = (COPYDATASTRUCT*)l;
+        switch (cd->dwData) {
+        case 1: setMode(TRUE); break;
+        case 2: setMode(FALSE); break;
+        case 3: loadSettings(); loadGames(); registerKeys(); if (gaming) { loadConfig(); loadServices(); } writeStatus(); break;
+        case 4: noConfirm = TRUE; closeAll(); noConfirm = FALSE; writeStatus(); break;
+        case 5: loadConfig(); trimApps(); break;
+        case 6: { WCHAR lp[MAX_PATH]; wsprintfW(lp, L"%sdry-run.log", dir);
+            dryLog = CreateFileW(lp, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
+            BOOL g = gaming; DWORD k = killed; int nk = nknown, nr = nroots;
+            loadConfig(); loadServices(); stopServices(); nknown = 0; nroots = 0; scan(TRUE);
+            CloseHandle(dryLog); dryLog = 0; gaming = g; killed = k; nknown = nk; nroots = nr; break; }
+        }
+        return TRUE; }
     case WM_TRAY:
         if (LOWORD(l) == WM_RBUTTONUP) menu();
-        else if (LOWORD(l) == WM_LBUTTONDBLCLK) setMode(!gaming);
+        else if (LOWORD(l) == WM_LBUTTONDBLCLK) openUI();
         return 0;
     case WM_COMMAND:
         switch (LOWORD(w)) {
         case ID_GAMING: setMode(TRUE); break;
         case ID_NORMAL: setMode(FALSE); break;
+        case ID_UI: openUI(); break;
         case ID_EDIT: loadConfig(); ShellExecuteW(0, L"open", L"notepad.exe", cfg, 0, SW_SHOW); break;
         case ID_CLOSEALL: closeAll(); break;
         case ID_EDITSVC: loadServices(); ShellExecuteW(0, L"open", L"notepad.exe", svcCfg, 0, SW_SHOW); break;
@@ -482,6 +624,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, LPWSTR cmd, int show) {
     lstrcpyW(svcCfg, exe);
     for (WCHAR *p = cfg + lstrlenW(cfg); p > cfg; p--) if (p[-1] == L'\\') { lstrcpyW(p, L"whitelist.txt"); break; }
     for (WCHAR *p = svcCfg + lstrlenW(svcCfg); p > svcCfg; p--) if (p[-1] == L'\\') { lstrcpyW(p, L"services.txt"); break; }
+    lstrcpyW(dir, exe); for (WCHAR *p = dir + lstrlenW(dir); p > dir; p--) if (p[-1] == L'\\') { *p = 0; break; }
+    wsprintfW(setCfg, L"%ssettings.ini", dir); wsprintfW(gameCfg, L"%sgames.txt", dir); wsprintfW(statusPath, L"%sstatus.json", dir);
     winDirLen = GetSystemWindowsDirectoryW(winDir, MAX_PATH);
     if (winDirLen && winDir[winDirLen - 1] != L'\\') { winDir[winDirLen++] = L'\\'; winDir[winDirLen] = 0; }
 
@@ -515,7 +659,11 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, LPWSTR cmd, int show) {
     icoNormal = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(2), IMAGE_ICON, sm, sm, 0);
     nid.hIcon = icoNormal;
     Shell_NotifyIconW(NIM_ADD, &nid);
-    RegisterHotKey(hwnd, ID_HOTKEY, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'G');
+    ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, 0);   // the app isn't elevated; let it talk to us
+    hQuiet = CreateEventW(0, TRUE, FALSE, L"Local\\ZenithGamingMode");
+    loadSettings(); loadGames(); registerKeys();
+    SetTimer(hwnd, TIMER_AUTO, AUTO_MS, 0);
+    if (wcsstr(GetCommandLineW(), L"--open")) openUI();
 
     HKEY k; DWORD v = 0, sz = 4;
     if (!RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\ZenithOverdrive", 0, KEY_READ, &k)) {
