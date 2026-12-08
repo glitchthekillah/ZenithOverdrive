@@ -203,6 +203,9 @@ async function set() {
       <div class="row"><div class="grow"><b>Open this app</b><small>It opens fast and closes completely, so it uses no memory while you play.</small></div><button class="key" data-hk="AppHotkey">${esc(s.AppHotkey)}</button></div>
       <p class="lead" style="margin:10px 0 0;font-size:12.5px">Click a shortcut, then press the new keys. It needs Ctrl, Alt, Shift or Win plus a letter, number or F-key.</p></div>
     <div class="card"><label class="tog"><input type="checkbox" id="startup" ${on ? 'checked' : ''}><span class="sw"></span><span><b>Start with Windows</b><small>Runs the tray app when you sign in (it needs admin rights to pause services, so Windows asks once).</small></span></label></div>
+    <div class="card"><h2>Look</h2>
+      <div class="row"><div class="grow"><b>Effects</b><small>Light drops the glass blur and slows the background, for slower graphics. Auto switches by itself if this window runs slowly.</small></div><span class="seg" id="fxseg">${[['auto', 'Auto'], ['full', 'Full'], ['light', 'Light']].map(([k, l]) => `<button class="${fxMode() === k ? 'on' : ''}" data-fx="${k}">${l}</button>`).join('')}</span></div>
+      <div class="row"><div class="grow"><b>Crash reports</b><small>If something breaks, send an anonymous report (the error, the version and your specs; never your files) so it gets fixed.</small></div><span class="seg">${[['ask', 'Ask'], ['always', 'Always send'], ['never', 'Never']].map(([k, l]) => `<button class="${repMode() === k ? 'on' : ''}" data-rep="${k}">${l}</button>`).join('')}</span></div></div>
     <div class="card"><h2>About</h2><div class="row"><div class="grow"><b>ZenithOverdrive ${esc(status.version || '1.2.0')}</b><small>The tray app uses about 1 MB of RAM. This window uses none once it's closed.</small></div></div></div>`;
   $$('[data-hk]').forEach((b) => (b.onclick = () => {
     $$('.key.rec').forEach((x) => x.classList.remove('rec')); b.classList.add('rec'); b.textContent = 'Press keys…';
@@ -213,5 +216,53 @@ async function set() {
   $('#startup').onchange = async (e) => { if (await send(7)) { setTimeout(async () => { e.target.checked = await invoke('startup_on'); }, 1500); toast(e.target.checked ? 'Starts with Windows' : 'Won\'t start with Windows'); } else e.target.checked = !e.target.checked; };
 }
 
+document.addEventListener('click', (e) => {
+  const f = e.target.closest('[data-fx]'); if (f) { try { localStorage.setItem('od-fx', f.dataset.fx); localStorage.removeItem('od-lowfx'); } catch {} applyFx(); go('set'); }
+  const r = e.target.closest('[data-rep]'); if (r) { try { localStorage.setItem('od-rep', r.dataset.rep); } catch {} syncRep(); go('set'); }
+});
+
 const VIEWS = { home, apps, games, svc, zen, set };
 refreshStatus().then(() => go('home')); procs();
+
+// ---- Smoothness guard: lighter effects if this window can't hold 40 frames a second, with why and a switch back ----
+function fxMode() { try { return localStorage.getItem('od-fx') || 'auto'; } catch { return 'auto'; } }
+function applyFx() { let auto = false; try { auto = localStorage.getItem('od-lowfx') === '1'; } catch {} const m = fxMode(); document.body.classList.toggle('lowfx', m === 'light' || (m === 'auto' && auto)); }
+applyFx();
+function fxNote(text, undo) {
+  let n = $('#fxnote'); if (!n) { n = document.createElement('div'); n.id = 'fxnote'; n.className = 'fxnote'; document.body.append(n); }
+  n.innerHTML = `<p>${esc(text)}</p><div><button class="btn" data-fxkeep>Keep it</button><button class="btn go" data-fxundo>Switch back</button></div>`; n.classList.add('on');
+  n.querySelector('[data-fxundo]').onclick = () => { undo(); n.classList.remove('on'); }; n.querySelector('[data-fxkeep]').onclick = () => n.classList.remove('on');
+}
+(() => {
+  let frames = 0, t0 = 0, bad = 0, checks = 0;
+  const tick = (now) => {
+    if (fxMode() !== 'auto' || document.body.classList.contains('lowfx')) return;
+    if (document.hidden || !document.hasFocus()) { t0 = 0; frames = 0; setTimeout(() => requestAnimationFrame(tick), 2000); return; }
+    if (!t0) t0 = now; frames++;
+    if (now - t0 >= 3000) {
+      const fps = Math.round(frames * 1000 / (now - t0)); frames = 0; t0 = 0; checks++;
+      if (fps < 40) bad++; else bad = Math.max(0, bad - 1);
+      if (bad >= 2) { try { localStorage.setItem('od-lowfx', '1'); } catch {} applyFx();
+        fxNote(`This window was running at about ${fps} frames a second, so it switched to lighter effects (no glass blur). To change it later: Settings > Look > Effects.`, () => { try { localStorage.setItem('od-fx', 'full'); localStorage.removeItem('od-lowfx'); } catch {} applyFx(); }); return; }
+      if (checks >= 20) return;
+    }
+    requestAnimationFrame(tick);
+  };
+  setTimeout(() => requestAnimationFrame(tick), 3000);
+})();
+
+// ---- Crash reports ----
+function repMode() { try { return localStorage.getItem('od-rep') || 'ask'; } catch { return 'ask'; } }
+function syncRep() { const R = window.ZenithReport; if (!R) return; R.settings.never = repMode() === 'never'; R.settings.always = repMode() === 'always'; }
+(async () => {
+  const R = window.ZenithReport; if (!R) return;
+  R.install({ app: 'ZenithOverdrive', version: await T.app.getVersion().catch(() => ''), noCrashCheck: true, log: async () => (await invoke('read', { name: 'status.json' }).catch(() => '')).slice(0, 3000) });
+  syncRep();
+  for (const [f, label] of [['crash-core.json', 'The tray app'], ['crash-ui.json', 'This window']]) {
+    const t = await invoke('read', { name: f }).catch(() => ''); if (!t || !t.trim()) continue;
+    await invoke('write', { name: f, text: '' }).catch(() => {});
+    let c = {}; try { c = JSON.parse(t); } catch {}
+    const msg = c.code ? `${label} crashed (${c.code} in ${c.module}+${c.offset})` : `${label} crashed: ${c.message || 'unknown'}`;
+    setTimeout(() => R.report(Object.assign(new Error(msg), { stack: c.stack || `${msg}\n    gaming mode: ${c.gaming ? 'on' : 'off'}, version ${c.version || ''}` }), { kind: 'crash', message: msg, extra: c }), 1500);
+  }
+})();

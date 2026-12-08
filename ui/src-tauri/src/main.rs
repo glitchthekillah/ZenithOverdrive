@@ -7,7 +7,7 @@ use std::process::Command;
 fn dir() -> PathBuf { std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())).unwrap_or_default() }
 // Only these files, only next to the app
 fn file(name: &str) -> Result<PathBuf, String> {
-    match name { "whitelist.txt" | "services.txt" | "settings.ini" | "games.txt" | "status.json" | "dry-run.log" => Ok(dir().join(name)), _ => Err("Not allowed".into()) }
+    match name { "whitelist.txt" | "services.txt" | "settings.ini" | "games.txt" | "status.json" | "dry-run.log" | "crash-core.json" | "crash-ui.json" => Ok(dir().join(name)), _ => Err("Not allowed".into()) }
 }
 #[tauri::command] fn read(name: String) -> Result<String, String> { std::fs::read_to_string(file(&name)?).or_else(|_| Ok(String::new())) }
 #[tauri::command] fn write(name: String, text: String) -> Result<(), String> {
@@ -175,6 +175,14 @@ fn describe(path: &str) -> (String, String) {
 }
 
 fn main() {
+    // Crash reports: a panic here is written next to the app and offered for sending the next time it opens
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = info.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| info.payload().downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into());
+        let at = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
+        let _ = std::fs::write(dir().join("crash-ui.json"), serde_json::json!({ "message": msg, "at": at, "stack": std::backtrace::Backtrace::force_capture().to_string() }).to_string());
+        prev(info);
+    }));
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             use tauri::Manager;
