@@ -554,12 +554,12 @@ static void autoCheck(void) {
 
 static void menu(void) {
     HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING | MF_DEFAULT, ID_UI, L"Open ZenithOverdrive\tCtrl+Alt+O");
+    AppendMenuW(m, MF_SEPARATOR, 0, 0);
     AppendMenuW(m, MF_STRING | (gaming ? MF_CHECKED : 0), ID_GAMING, L"Gaming Mode\tCtrl+Alt+G");
     AppendMenuW(m, MF_STRING | (!gaming ? MF_CHECKED : 0), ID_NORMAL, L"Normal Mode");
     AppendMenuW(m, MF_SEPARATOR, 0, 0);
     AppendMenuW(m, MF_STRING, ID_CLOSEALL, L"Close All (clean desktop)");
-    AppendMenuW(m, MF_SEPARATOR, 0, 0);
-    AppendMenuW(m, MF_STRING | MF_DEFAULT, ID_UI, L"Open ZenithOverdrive...\tCtrl+Alt+O");
     AppendMenuW(m, MF_SEPARATOR, 0, 0);
     AppendMenuW(m, MF_STRING, ID_EDIT, L"Edit app whitelist...");
     AppendMenuW(m, MF_STRING, ID_EDITSVC, L"Edit services to stop...");
