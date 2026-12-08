@@ -54,7 +54,7 @@ const ago = (t) => dur(Date.now() / 1000 - t) + ' ago';
 
 // The lightning strikes the logo when Gaming Mode comes on (from here, the hotkey or a game starting)
 let wasGaming = null;
-function ignite() { document.body.classList.remove('ignite'); void document.body.offsetWidth; document.body.classList.add('ignite'); setTimeout(() => document.body.classList.remove('ignite'), 1600); }
+function ignite() { document.body.classList.remove('ignite'); void document.body.offsetWidth; document.body.classList.add('ignite'); setTimeout(() => document.body.classList.remove("ignite"), 1700); }
 // ---- Overview ----
 async function home() {
   await refreshStatus();
