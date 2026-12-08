@@ -1,0 +1,30 @@
+name: Publish release
+# Pushing a version tag publishes the release: files the PC built (signed there) are on the release-files
+# branch under <tag>/, the description is release-notes/<tag>.md. Windows only.
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=()
+          if git fetch -q origin release-files --depth=1 && git checkout -q FETCH_HEAD -- "$TAG" 2>/dev/null; then mapfile -t files < <(find "$TAG" -type f | sort); fi
+          notes="release-notes/$TAG.md"; if [ ! -f "$notes" ]; then echo "${TAG#v}" > /tmp/notes.md; notes=/tmp/notes.md; fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            [ ${#files[@]} -gt 0 ] && gh release upload "$TAG" "${files[@]}" --clobber
+            gh release edit "$TAG" --notes-file "$notes" --title "${TAG#v}"
+          else
+            gh release create "$TAG" "${files[@]}" --title "${TAG#v}" --notes-file "$notes" --latest --verify-tag
+          fi
+          echo "Published $TAG with ${#files[@]} files"
