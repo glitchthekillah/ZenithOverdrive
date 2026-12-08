@@ -56,6 +56,14 @@ const ago = (t) => dur(Date.now() / 1000 - t) + ' ago';
 let wasGaming = null;
 function ignite() { document.body.classList.remove('ignite'); void document.body.offsetWidth; document.body.classList.add('ignite'); setTimeout(() => document.body.classList.remove("ignite"), 1400); }
 // ---- Overview ----
+const SVC_NAME = { Spooler: 'Print Spooler', WMPNetworkSvc: 'Media Player sharing', wuauserv: 'Windows Update', UsoSvc: 'Update Orchestrator', BITS: 'Background downloads (BITS)', DoSvc: 'Delivery Optimization', edgeupdate: 'Edge updater', edgeupdatem: 'Edge updater (2)', MicrosoftEdgeElevationService: 'Edge elevation', GoogleChromeElevationService: 'Chrome elevation', ClickToRunSvc: 'Office Click-to-Run', 'OneDrive Updater Service': 'OneDrive updater', SysMain: 'SysMain (Superfetch)', WSearch: 'Windows Search', DiagTrack: 'Telemetry', MapsBroker: 'Offline maps', Fax: 'Fax', XblAuthManager: 'Xbox Live auth', XblGameSave: 'Xbox game saves' };
+function svcPreview(lines) {
+  const items = lines.map((l) => { const i = l.lastIndexOf(':'); return { id: l.slice(0, i).trim(), st: l.slice(i + 1).trim() }; });
+  const stop = items.filter((x) => /would stop/i.test(x.st)), idle = items.filter((x) => !/would stop/i.test(x.st));
+  const row = (x, on) => `<div class="row svc"><div class="grow"><b>${esc(SVC_NAME[x.id] || x.id)}</b><small>${esc(x.id)}</small></div><span class="pill${on ? ' on' : ''}">${on ? 'Would pause' : 'Not running'}</span></div>`;
+  if (!items.length) return '<p class="list-empty">None listed.</p>';
+  return stop.map((x) => row(x, true)).join('') + (idle.length ? `<details class="idle"><summary>${idle.length} more already off</summary>${idle.map((x) => row(x, false)).join('')}</details>` : '');
+}
 let PREVIEW = '';   // kept across the 4-second refresh so the preview stays put
 async function home() {
   await refreshStatus();
@@ -83,7 +91,7 @@ async function home() {
     for (const l of lines(log)) { if (l.startsWith('WOULD KILL')) kill.push(l.slice(10).trim()); else if (l.startsWith('SERVICE')) svc.push(l.slice(7).trim()); }
     const nm = (l) => esc(l.split('  ')[0]);
     const apps = [...new Set(kill.map((l) => l.split(' (pid')[0].trim()))]; await learn(apps);
-    PREVIEW = `<div class="card"><h2>If you started Gaming Mode now <button class="x" id="prevx" aria-label="Close preview" style="float:right">${I(IC.x)}</button></h2><p class="lead">Nothing was closed. This is only a preview.</p><div class="cols"><div><b>${apps.length} apps would close</b>${apps.map((n) => `<div class="row app">${appIcon(byName(n))}<div class="grow"><b>${esc(byName(n).title || n.replace(/\.exe$/i, ''))}</b><small>${esc(n)}</small></div></div>`).join('') || '<p class="list-empty">None.</p>'}</div><div><b>Services</b>${svc.map((l) => `<div class="row"><div class="grow mono">${esc(l)}</div></div>`).join('') || '<p class="list-empty">None listed.</p>'}</div></div></div>`;
+    PREVIEW = `<div class="card"><h2>If you started Gaming Mode now <button class="x" id="prevx" aria-label="Close preview" style="float:right">${I(IC.x)}</button></h2><p class="lead">Nothing was closed. This is only a preview.</p><div class="cols"><div><b>${apps.length} apps would close</b>${apps.map((n) => `<div class="row app">${appIcon(byName(n))}<div class="grow"><b>${esc(byName(n).title || n.replace(/\.exe$/i, ''))}</b><small>${esc(n)}</small></div></div>`).join('') || '<p class="list-empty">None.</p>'}</div><div><b>Services</b>${svcPreview(svc)}</div></div></div>`;
     $('#prev').innerHTML = PREVIEW; $('#prevx').onclick = () => { PREVIEW = ''; $('#prev').innerHTML = ''; };
     $('#prev').scrollIntoView({ behavior: 'smooth' });
   };
