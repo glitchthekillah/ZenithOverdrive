@@ -91,7 +91,13 @@ const APPI = '<svg class="ic" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 9h16"
 const appIcon = (p) => `<span class="aico">${p?.icon ? `<img src="${p.icon}" alt="">` : APPI}</span>`;
 const appRow = (p, right) => `<div class="row app">${appIcon(p)}<div class="grow"><b>${esc(p.title && p.title.toLowerCase() !== p.name.toLowerCase().replace(/\.exe$/, '') ? p.title : p.name.replace(/\.exe$/i, ''))}</b><small>${esc(p.name)}${p.mb != null ? ` · ${p.mb.toLocaleString()} MB in use` : ''}</small></div>${right}</div>`;
 let PROCS = null; const procs = async (fresh) => (PROCS && !fresh ? PROCS : (PROCS = await invoke('processes')));
-const byName = (n) => (PROCS || []).find((p) => p.name.toLowerCase() === n.toLowerCase()) || { name: n };
+const KNOWN = {};   // icons and names for apps that aren't running, from Windows' installed programs
+const byName = (n) => (PROCS || []).find((p) => p.name.toLowerCase() === n.toLowerCase()) || KNOWN[n.toLowerCase()] || { name: n };
+async function learn(names) { const miss = names.filter((n) => !(PROCS || []).some((p) => p.name.toLowerCase() === n.toLowerCase()) && !KNOWN[n.toLowerCase()]); if (!miss.length) return; for (const k of await invoke('app_info', { names: miss })) KNOWN[k.name.toLowerCase()] = k; }
+const isZenith = (n) => /^zenith/i.test(n);
+// Helpers ride along with their app: SpotifyLauncher with Spotify, steamwebhelper with Steam, ZenithClipper.Recorder with ZenithClipper
+const base = (n) => n.toLowerCase().replace(/\.exe$/, '');
+const parentOf = (n, all) => all.find((o) => o !== n && base(n).startsWith(base(o)) && base(n).length > base(o).length);
 // ---- Apps that stay (whitelist.txt) ----
 const MODES = [['', 'Keep'], ['+', 'Keep + what it opens'], ['~', 'Keep + trim RAM']];
 async function apps() {
@@ -102,10 +108,16 @@ async function apps() {
   $('#view').innerHTML = `<h1>Apps that stay</h1><p class="lead">These survive Gaming Mode, along with their own helper processes. Game launchers (Steam, the other big launchers) keep everything they start, so your games are safe. Anything else gets closed.</p>
     <div class="card"><div id="wl"></div></div>
     <div class="card"><h2>Add a running app</h2><label class="search">${I(IC.search)}<input id="q" placeholder="Search running apps"></label><div class="pick" id="pick"><p class="list-empty">Loading…</p></div></div>`;
-  const paint = () => { $('#wl').innerHTML = list.length ? list.map((x, i) => `<div class="row app">${appIcon(byName(x.name))}<div class="grow"><b>${esc(byName(x.name).title || x.name.replace(/\.exe$/i, ''))}</b><small>${esc(x.name)}</small></div><span class="seg">${MODES.map(([f, l]) => `<button data-i="${i}" data-f="${f}" class="${x.flag === f ? 'on' : ''}">${l}</button>`).join('')}</span><button class="x" data-del="${i}" aria-label="Remove">${I(IC.x)}</button></div>`).join('') : '<p class="list-empty">Nothing here. Everything you didn\'t open yourself will close in Gaming Mode.</p>'; };
-  paint();
+  const paint = () => {
+    const names = list.map((x) => x.name), shown = list.map((x, i) => [x, i]).filter(([x]) => !isZenith(x.name) && !parentOf(x.name, names));
+    const kids = (x) => list.filter((y) => parentOf(y.name, names) === x.name);
+    $('#wl').innerHTML = (shown.length ? shown.map(([x, i]) => `<div class="row app">${appIcon(byName(x.name))}<div class="grow"><b>${esc(byName(x.name).title || x.name.replace(/\.exe$/i, ''))}</b><small>${esc([x.name, ...kids(x).map((k) => k.name)].join(' + '))}</small></div><span class="seg">${MODES.map(([f, l]) => `<button data-i="${i}" data-f="${f}" class="${x.flag === f ? 'on' : ''}">${l}</button>`).join('')}</span><button class="x" data-del="${i}" aria-label="Remove">${I(IC.x)}</button></div>`).join('') : '<p class="list-empty">Nothing here. Everything you didn\'t open yourself will close in Gaming Mode.</p>')
+      + (names.some(isZenith) ? `<div class="note" style="margin:12px 0 0">${I(IC.info)}<span>Zenith apps are handled on their own. <a href="#" data-page="zen" style="color:var(--g)">Zenith apps</a> decides which stay open.</span></div>` : ''); };
+  paint(); learn(list.map((x) => x.name)).then(paint);
   $('#wl').onclick = (e) => { const b = e.target.closest('[data-f]'), d = e.target.closest('[data-del]');
-    if (b) { list[+b.dataset.i].flag = b.dataset.f; paint(); save(); } if (d) { list.splice(+d.dataset.del, 1); paint(); save(); } };
+    const names = list.map((x) => x.name);
+    if (b) { const x = list[+b.dataset.i]; x.flag = b.dataset.f; for (const y of list) if (parentOf(y.name, names) === x.name && b.dataset.f !== '~') y.flag = b.dataset.f; paint(); save(); }
+    if (d) { const x = list[+d.dataset.del]; for (let j = list.length - 1; j >= 0; j--) if (list[j] === x || parentOf(list[j].name, names) === x.name) list.splice(j, 1); paint(); save(); } };
   const all = await procs(true); paint();
   const paintPick = () => { const q = $('#q').value.trim().toLowerCase(), have = new Set(list.map((x) => x.name.toLowerCase()));
     $('#pick').innerHTML = all.filter((p) => !have.has(p.name.toLowerCase()) && (!q || p.name.toLowerCase().includes(q) || (p.title || '').toLowerCase().includes(q))).slice(0, 80).map((p) => appRow(p, `<button class="btn small" data-add="${esc(p.name)}">${I(IC.plus)}Keep</button>`)).join('') || '<p class="list-empty">No matches.</p>'; };
@@ -123,7 +135,7 @@ async function games() {
     <div class="card"><h2>Add a running game</h2><label class="search">${I(IC.search)}<input id="q" placeholder="Search running apps"></label><div class="pick" id="pick"><p class="list-empty">Loading…</p></div></div>`;
   $('#auto').onchange = async (e) => { s.AutoGamingMode = e.target.checked ? '1' : '0'; await saveSettings(s); toast('Saved'); };
   const paint = () => { $('#gl').innerHTML = items.length ? items.map((n, i) => `<div class="row app">${appIcon(byName(n))}<div class="grow"><b>${esc(byName(n).title || n.replace(/\.exe$/i, ''))}</b><small>${esc(n)}</small></div><button class="x" data-del="${i}" aria-label="Remove">${I(IC.x)}</button></div>`).join('') : '<p class="list-empty">No games yet. Start your game, then add it from the list below.</p>'; };
-  paint(); $('#gl').onclick = (e) => { const d = e.target.closest('[data-del]'); if (d) { items.splice(+d.dataset.del, 1); paint(); save(); } };
+  paint(); learn(items).then(paint); $('#gl').onclick = (e) => { const d = e.target.closest('[data-del]'); if (d) { items.splice(+d.dataset.del, 1); paint(); save(); } };
   const all = await procs(true); paint();
   const paintPick = () => { const q = $('#q').value.trim().toLowerCase(), have = new Set(items.map((x) => x.toLowerCase()));
     $('#pick').innerHTML = all.filter((p) => !have.has(p.name.toLowerCase()) && (!q || p.name.toLowerCase().includes(q) || (p.title || '').toLowerCase().includes(q))).slice(0, 80).map((p) => appRow(p, `<button class="btn small" data-add="${esc(p.name)}">${I(IC.plus)}Add</button>`)).join('') || '<p class="list-empty">No matches.</p>'; };
