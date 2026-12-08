@@ -1,0 +1,180 @@
+// ZenithOverdrive app. Everything it changes lives in the same files the tray app reads, so nothing
+// keeps running once this window is closed.
+const T = window.__TAURI__, invoke = T.core.invoke, win = T.window.getCurrentWindow();
+const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const I = (d) => `<svg class="ic" viewBox="0 0 24 24"><path d="${d}"/></svg>`;
+const IC = {
+  home: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z', apps: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', game: 'M6 9h12a4 4 0 0 1 0 8 3 3 0 0 1-2.6-1.5L14 14h-4l-1.4 1.5A3 3 0 0 1 6 17a4 4 0 0 1 0-8zM8 11v3M6.5 12.5h3M16 12h.01M18 13.5h.01',
+  svc: 'M12 3l7 4v5c0 4.5-3 8-7 9-4-1-7-4.5-7-9V7z', zen: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7a5 5 0 1 0 0 10', cog: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM4 12h2M18 12h2M12 4v2M12 18v2M6.3 6.3l1.4 1.4M16.3 16.3l1.4 1.4M6.3 17.7l1.4-1.4M16.3 7.7l1.4-1.4',
+  bolt: 'M13 2L4 14h7l-1 8 9-12h-7z', x: 'M7 7l10 10M17 7L7 17', plus: 'M12 5v14M5 12h14', broom: 'M14 4l6 6M12 6l6 6-7 7H5v-6z', leaf: 'M5 19c8 0 14-6 14-14C11 5 5 11 5 19zM5 19l7-7', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', info: 'M12 8h.01M11 12h1v5h1M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
+};
+const PAGES = [['home', 'Overview', 'home'], ['apps', 'Apps that stay', 'apps'], ['games', 'Games', 'game'], ['svc', 'Services', 'svc'], ['zen', 'Zenith apps', 'zen'], ['set', 'Settings', 'cog']];
+let page = 'home', status = {}, alive = false;
+const toast = (t) => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 2400); };
+const send = async (n) => { const ok = await invoke('send', { cmd: n }); if (!ok) toast('ZenithOverdrive isn\'t running. Start it from Overview.'); return ok; };
+
+// ---- files ----
+const lines = (t) => t.split(/\r?\n/);
+async function readList(name) {               // whitelist.txt / services.txt / games.txt: keep comments, return entries
+  const t = await invoke('read', { name }); const items = [], head = [];
+  for (const l of lines(t)) { const s = l.trim(); if (!s) continue; if (s.startsWith(';')) { if (!items.length) head.push(l); continue; } items.push(s); }
+  return { head, items };
+}
+const writeList = (name, head, items) => invoke('write', { name, text: [...head, ...items].join('\n') + '\n' });
+const DEFAULT_SETTINGS = { KeepTracker: '1', KeepClipper: '1', CloseOtherZenithApps: '1', QuietZenithApps: '1', AutoGamingMode: '1', Notifications: '1', GamingHotkey: 'Ctrl+Alt+G', AppHotkey: 'Ctrl+Alt+O' };
+async function readSettings() {
+  const t = await invoke('read', { name: 'settings.ini' }), s = { ...DEFAULT_SETTINGS };
+  for (const l of lines(t)) { const m = l.match(/^\s*([A-Za-z]+)\s*=\s*(.*?)\s*$/); if (m) s[m[1]] = m[2]; }
+  return s;
+}
+async function saveSettings(s) {
+  await invoke('write', { name: 'settings.ini', text: '; ZenithOverdrive settings (changed from the ZenithOverdrive app)\n[overdrive]\n' + Object.entries(s).map(([k, v]) => `${k}=${v}`).join('\n') + '\n' });
+  await send(3);
+}
+
+// ---- shell ----
+function nav() {
+  $('#nav').innerHTML = PAGES.map(([k, l, ic]) => `<button class="${k === page ? 'on' : ''}" data-page="${k}">${I(IC[ic])}${l}</button>`).join('') + `<span class="grow"></span><span class="ver">ZenithOverdrive ${esc(status.version || '1.2.0')}</span>`;
+}
+async function go(p) { page = p; nav(); $('#view').scrollTop = 0; await VIEWS[p](); }
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-page]'); if (b) go(b.dataset.page); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.querySelector('.key.rec')) win.close(); });
+$('#wclose').onclick = () => win.close(); $('#wmin').onclick = () => win.minimize();
+
+async function refreshStatus() {
+  alive = await invoke('core_running');
+  try { status = JSON.parse((await invoke('read', { name: 'status.json' })) || '{}'); } catch { status = {}; }
+  document.body.classList.toggle('gaming', alive && !!status.gaming);
+}
+const offline = () => (alive ? '' : `<div class="offline">${I(IC.info)}<div class="grow" style="flex:1"><b>ZenithOverdrive isn't running</b><br><small style="color:var(--mute)">This window is just the settings. The tray app does the work.</small></div><button class="btn go" id="startcore">Start it</button></div>`);
+function wireOffline() { const b = $('#startcore'); if (b) b.onclick = async () => { if (await invoke('start_core')) { toast('Starting…'); setTimeout(() => go(page), 2500); } else toast('ZenithOverdrive.exe isn\'t next to this app.'); }; }
+const dur = (s) => { const m = Math.floor(s / 60), h = Math.floor(m / 60); return h ? `${h}h ${m % 60}m` : m ? `${m}m` : `${Math.max(0, Math.floor(s))}s`; };
+const ago = (t) => dur(Date.now() / 1000 - t) + ' ago';
+
+// ---- Overview ----
+async function home() {
+  await refreshStatus();
+  const g = alive && status.gaming, closed = status.closed || 0, freed = status.freedMB || 0, stopped = (status.stopped || []).length;
+  const s = await readSettings();
+  $('#view').innerHTML = `${offline()}
+    <div class="card hero"><div class="big-orb"></div><div class="txt">
+      <div class="state">${g ? 'Gaming Mode' : 'Normal Mode'}${g && status.auto ? '<span class="badge">' + I(IC.bolt) + 'Auto</span>' : ''}</div>
+      <p>${g ? `Everything you don't need is closed and kept closed. On for ${dur(Date.now() / 1000 - status.since)}.` : `Hands off. Press ${esc(s.GamingHotkey)} or the button to strip your PC down for a game.`}</p>
+      <div class="acts"><button class="btn go" id="toggle">${I(IC.bolt)}${g ? 'Back to Normal Mode' : 'Start Gaming Mode'}</button><button class="btn" id="closeall">${I(IC.broom)}Close All</button><button class="btn" id="trim">${I(IC.leaf)}Trim RAM now</button><button class="btn" id="preview">${I(IC.eye)}Preview Gaming Mode</button></div></div></div>
+    <div class="stats"><div class="stat"><b>${closed.toLocaleString()}</b><span>Apps closed</span></div><div class="stat"><b>${freed >= 1024 ? (freed / 1024).toFixed(1) + ' GB' : freed + ' MB'}</b><span>RAM freed</span></div><div class="stat"><b>${stopped}</b><span>Services paused</span></div><div class="stat"><b>${g ? dur(Date.now() / 1000 - status.since) : '–'}</b><span>In Gaming Mode</span></div></div>
+    <div class="cols"><div class="card"><h2>Closed this session</h2>${(status.recent || []).length ? status.recent.map((r) => `<div class="row"><div class="grow"><b>${esc(r.name)}</b><small>${ago(r.t)}</small></div><span class="pill">${r.mb} MB</span></div>`).join('') : '<p class="list-empty">Nothing yet.</p>'}</div>
+      <div class="card"><h2>Services paused</h2>${stopped ? status.stopped.map((n) => `<div class="row"><div class="grow"><b>${esc(n)}</b></div><span class="pill g">Paused</span></div>`).join('') : '<p class="list-empty">None right now. They\'re paused in Gaming Mode and come back in Normal Mode.</p>'}</div></div>
+    <div id="prev"></div>`;
+  wireOffline();
+  $('#toggle').onclick = async () => { if (await send(g ? 2 : 1)) { toast(g ? 'Normal Mode' : 'Gaming Mode on'); setTimeout(home, 700); } };
+  $('#closeall').onclick = async () => { if (!confirm('Close every app and go back to a clean desktop? Unsaved work in other apps will be lost.')) return; if (await send(4)) toast('Closing everything…'); };
+  $('#trim').onclick = async () => { if (await send(5)) toast('Trimmed the RAM of apps marked Trim RAM'); };
+  $('#preview').onclick = async () => {
+    if (!(await send(6))) return; await new Promise((r) => setTimeout(r, 900));
+    const log = await invoke('read', { name: 'dry-run.log' }), kill = [], prot = [], svc = [];
+    for (const l of lines(log)) { if (l.startsWith('WOULD KILL')) kill.push(l.slice(10).trim()); else if (l.startsWith('SERVICE')) svc.push(l.slice(7).trim()); }
+    const nm = (l) => esc(l.split('  ')[0]);
+    $('#prev').innerHTML = `<div class="card"><h2>If you started Gaming Mode now</h2><p class="lead">Nothing was closed. This is only a preview.</p><div class="cols"><div><b>${kill.length} apps would close</b>${[...new Set(kill.map((l) => l.split(' (pid')[0]))].map((n) => `<div class="row"><div class="grow">${esc(n)}</div></div>`).join('') || '<p class="list-empty">None.</p>'}</div><div><b>Services</b>${svc.map((l) => `<div class="row"><div class="grow mono">${esc(l)}</div></div>`).join('') || '<p class="list-empty">None listed.</p>'}</div></div></div>`;
+    $('#prev').scrollIntoView({ behavior: 'smooth' });
+  };
+  clearTimeout(home.t); home.t = setTimeout(() => page === 'home' && home(), 4000);
+}
+
+// ---- Apps that stay (whitelist.txt) ----
+const MODES = [['', 'Keep'], ['+', 'Keep + what it opens'], ['~', 'Keep + trim RAM']];
+async function apps() {
+  const { head, items } = await readList('whitelist.txt');
+  const parse = (s) => { const m = s.match(/^([~+]*)(.*)$/); return { flag: m[1].includes('+') ? '+' : m[1].includes('~') ? '~' : '', name: m[2] }; };
+  const list = items.map(parse);
+  const save = async () => { await writeList('whitelist.txt', head, list.map((x) => x.flag + x.name)); await send(3); toast('Saved'); };
+  $('#view').innerHTML = `<h1>Apps that stay</h1><p class="lead">These survive Gaming Mode, along with their own helper processes. Game launchers (Steam, the other big launchers) keep everything they start, so your games are safe. Anything else gets closed.</p>
+    <div class="card"><div id="wl"></div></div>
+    <div class="card"><h2>Add a running app</h2><label class="search">${I(IC.search)}<input id="q" placeholder="Search running apps"></label><div class="pick" id="pick"><p class="list-empty">Loading…</p></div></div>`;
+  const paint = () => { $('#wl').innerHTML = list.length ? list.map((x, i) => `<div class="row"><div class="grow"><b>${esc(x.name)}</b></div><span class="seg">${MODES.map(([f, l]) => `<button data-i="${i}" data-f="${f}" class="${x.flag === f ? 'on' : ''}">${l}</button>`).join('')}</span><button class="x" data-del="${i}" aria-label="Remove">${I(IC.x)}</button></div>`).join('') : '<p class="list-empty">Nothing here. Everything you didn\'t open yourself will close in Gaming Mode.</p>'; };
+  paint();
+  $('#wl').onclick = (e) => { const b = e.target.closest('[data-f]'), d = e.target.closest('[data-del]');
+    if (b) { list[+b.dataset.i].flag = b.dataset.f; paint(); save(); } if (d) { list.splice(+d.dataset.del, 1); paint(); save(); } };
+  const procs = await invoke('processes');
+  const paintPick = () => { const q = $('#q').value.trim().toLowerCase(), have = new Set(list.map((x) => x.name.toLowerCase()));
+    $('#pick').innerHTML = procs.filter((p) => !have.has(p.name.toLowerCase()) && (!q || p.name.toLowerCase().includes(q))).slice(0, 80).map((p) => `<div class="row"><div class="grow"><b>${esc(p.name)}</b><small class="mono">${esc(p.path)}</small></div><span class="pill">${p.mb} MB</span><button class="btn small" data-add="${esc(p.name)}">${I(IC.plus)}Keep</button></div>`).join('') || '<p class="list-empty">No matches.</p>'; };
+  paintPick(); $('#q').oninput = paintPick;
+  $('#pick').onclick = (e) => { const a = e.target.closest('[data-add]'); if (a) { list.push({ flag: '', name: a.dataset.add }); paint(); paintPick(); save(); } };
+}
+
+// ---- Games (games.txt + auto mode) ----
+async function games() {
+  const { head, items } = await readList('games.txt'), s = await readSettings();
+  const save = async () => { await writeList('games.txt', head.length ? head : ['; Games that turn Gaming Mode on by themselves (one .exe per line)'], items); await send(3); toast('Saved'); };
+  $('#view').innerHTML = `<h1>Games</h1><p class="lead">Start one of these and Gaming Mode switches on by itself. Close it and, after a few seconds, you're back in Normal Mode.</p>
+    <div class="card"><label class="tog"><input type="checkbox" id="auto" ${s.AutoGamingMode === '1' ? 'checked' : ''}><span class="sw"></span><span><b>Turn on Gaming Mode when a game starts</b><small>Only for the games below. Switching modes yourself always wins.</small></span></label></div>
+    <div class="card"><h2>Your games</h2><div id="gl"></div></div>
+    <div class="card"><h2>Add a running game</h2><label class="search">${I(IC.search)}<input id="q" placeholder="Search running apps"></label><div class="pick" id="pick"><p class="list-empty">Loading…</p></div></div>`;
+  $('#auto').onchange = async (e) => { s.AutoGamingMode = e.target.checked ? '1' : '0'; await saveSettings(s); toast('Saved'); };
+  const paint = () => { $('#gl').innerHTML = items.length ? items.map((n, i) => `<div class="row"><div class="grow"><b>${esc(n)}</b></div><button class="x" data-del="${i}" aria-label="Remove">${I(IC.x)}</button></div>`).join('') : '<p class="list-empty">No games yet. Start your game, then add it from the list below.</p>'; };
+  paint(); $('#gl').onclick = (e) => { const d = e.target.closest('[data-del]'); if (d) { items.splice(+d.dataset.del, 1); paint(); save(); } };
+  const procs = await invoke('processes');
+  const paintPick = () => { const q = $('#q').value.trim().toLowerCase(), have = new Set(items.map((x) => x.toLowerCase()));
+    $('#pick').innerHTML = procs.filter((p) => !have.has(p.name.toLowerCase()) && (!q || p.name.toLowerCase().includes(q))).slice(0, 80).map((p) => `<div class="row"><div class="grow"><b>${esc(p.name)}</b><small class="mono">${esc(p.path)}</small></div><span class="pill">${p.mb} MB</span><button class="btn small" data-add="${esc(p.name)}">${I(IC.plus)}Add</button></div>`).join('') || '<p class="list-empty">No matches.</p>'; };
+  paintPick(); $('#q').oninput = paintPick;
+  $('#pick').onclick = (e) => { const a = e.target.closest('[data-add]'); if (a) { items.push(a.dataset.add); paint(); paintPick(); save(); } };
+}
+
+// ---- Services (services.txt) ----
+const PROTECTED = new Set('RpcSs RpcEptMapper DcomLaunch LSM SamSs EventLog PlugPlay Power ProfSvc Schedule gpsvc CryptSvc Winmgmt BFE mpssvc WinDefend wscsvc SecurityHealthService Sense Audiosrv AudioEndpointBuilder Dhcp Dnscache nsi NlaSvc netprofm WlanSvc LanmanWorkstation BrokerInfrastructure CoreMessagingRegistrar StateRepository UserManager SystemEventsBroker TimeBrokerSvc Themes FontCache hidserv TabletInputService camsvc AppXSvc ClipSVC TokenBroker KeyIso VaultSvc Netlogon msiserver TrustedInstaller EasyAntiCheat EasyAntiCheat_EOS BEService vgc vgk FACEIT WdiServiceHost DispBrokerDesktopSvc DeviceAssociationService DsmSvc'.split(' ').map((x) => x.toLowerCase()));
+async function svc() {
+  const { head, items } = await readList('services.txt');
+  $('#view').innerHTML = `<h1>Services</h1><p class="lead">Background services paused in Gaming Mode and started again in Normal Mode. Overdrive never touches core Windows, network, audio, security or anti-cheat services, even if you add them, and never changes how a service starts.</p>
+    <div class="card"><h2>Paused in Gaming Mode</h2><div id="sl"><p class="list-empty">Loading…</p></div></div>
+    <div class="card"><h2>Add a service</h2><label class="search">${I(IC.search)}<input id="q" placeholder="Search services by name"></label><div class="pick" id="pick"></div></div>`;
+  const all = await invoke('services'), by = Object.fromEntries(all.map((x) => [x.name.toLowerCase(), x]));
+  const save = async () => { await writeList('services.txt', head, items); await send(3); toast('Saved'); };
+  const paint = () => { $('#sl').innerHTML = items.length ? items.map((n, i) => { const x = by[n.toLowerCase()]; return `<div class="row"><div class="grow"><b>${esc(x?.display || n)}</b><small class="mono">${esc(n)}</small></div>${!x ? '<span class="pill">Not installed</span>' : x.running ? '<span class="pill g">Running</span>' : '<span class="pill">Stopped</span>'}<button class="x" data-del="${i}" aria-label="Remove">${I(IC.x)}</button></div>`; }).join('') : '<p class="list-empty">No services listed.</p>'; };
+  paint(); $('#sl').onclick = (e) => { const d = e.target.closest('[data-del]'); if (d) { items.splice(+d.dataset.del, 1); paint(); save(); } };
+  const paintPick = () => { const q = $('#q').value.trim().toLowerCase(), have = new Set(items.map((x) => x.toLowerCase()));
+    $('#pick').innerHTML = q.length < 2 ? '<p class="list-empty">Type at least 2 letters.</p>' : all.filter((x) => !have.has(x.name.toLowerCase()) && (x.name.toLowerCase().includes(q) || x.display.toLowerCase().includes(q))).slice(0, 60).map((x) => { const p = PROTECTED.has(x.name.toLowerCase()); return `<div class="row"><div class="grow"><b>${esc(x.display)}</b><small class="mono">${esc(x.name)}</small></div>${p ? '<span class="pill w">Protected</span>' : `<button class="btn small" data-add="${esc(x.name)}">${I(IC.plus)}Pause in Gaming Mode</button>`}</div>`; }).join('') || '<p class="list-empty">No matches.</p>'; };
+  paintPick(); $('#q').oninput = paintPick;
+  $('#pick').onclick = (e) => { const a = e.target.closest('[data-add]'); if (a) { items.push(a.dataset.add); paint(); paintPick(); save(); } };
+}
+
+// ---- Zenith apps ----
+async function zen() {
+  const s = await readSettings();
+  const t = (k, title, sub) => `<label class="tog"><input type="checkbox" data-k="${k}" ${s[k] === '1' ? 'checked' : ''}><span class="sw"></span><span><b>${title}</b><small>${sub}</small></span></label>`;
+  $('#view').innerHTML = `<h1>Zenith apps</h1><p class="lead">How Gaming Mode treats your other Zenith apps. To install, update or launch them, use Zenith Hub.</p>
+    <div class="note">${I(IC.info)}<span>By default the Zenith Tracker and ZenithClipper keep running, so your plays are logged and you can still clip. Other Zenith apps close until you're done gaming.</span></div>
+    <div class="card">${t('KeepTracker', 'Keep the Zenith Tracker running', 'Songs you play while gaming still land on your Catalogued profile.')}
+      ${t('KeepClipper', 'Keep ZenithClipper running', 'So you can save clips of your game.')}
+      ${t('CloseOtherZenithApps', 'Close other Zenith apps', 'Zenith, Zenith Tales and the rest close in Gaming Mode, like any app you didn\'t open. Turn this off to keep them all.')}
+      ${t('QuietZenithApps', 'Ask Zenith apps to go quiet', 'Zenith apps that stay open pause heavy background work (library scans, downloads, image caching) until Gaming Mode ends.')}
+      ${t('Notifications', 'Tell me when Zenith apps are closed', 'A small notification the first time it happens in a session.')}</div>`;
+  $$('[data-k]').forEach((c) => (c.onchange = async () => { s[c.dataset.k] = c.checked ? '1' : '0'; await saveSettings(s); toast('Saved'); }));
+}
+
+// ---- Settings ----
+function keyName(e) {
+  const k = e.key.length === 1 ? e.key.toUpperCase() : /^F\d{1,2}$/.test(e.key) ? e.key : '';
+  if (!k) return '';
+  const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Win'].filter(Boolean);
+  return mods.length ? [...mods, k].join('+') : '';
+}
+async function set() {
+  const s = await readSettings(), on = await invoke('startup_on');
+  $('#view').innerHTML = `<h1>Settings</h1><p class="lead">Changes apply straight away.</p>
+    <div class="card"><h2>Shortcuts</h2>
+      <div class="row"><div class="grow"><b>Switch Gaming Mode on and off</b><small>Works from anywhere, even inside a game.</small></div><button class="key" data-hk="GamingHotkey">${esc(s.GamingHotkey)}</button></div>
+      <div class="row"><div class="grow"><b>Open this app</b><small>It opens fast and closes completely, so it uses no memory while you play.</small></div><button class="key" data-hk="AppHotkey">${esc(s.AppHotkey)}</button></div>
+      <p class="lead" style="margin:10px 0 0;font-size:12.5px">Click a shortcut, then press the new keys. It needs Ctrl, Alt, Shift or Win plus a letter, number or F-key.</p></div>
+    <div class="card"><label class="tog"><input type="checkbox" id="startup" ${on ? 'checked' : ''}><span class="sw"></span><span><b>Start with Windows</b><small>Runs the tray app when you sign in (it needs admin rights to pause services, so Windows asks once).</small></span></label></div>
+    <div class="card"><h2>About</h2><div class="row"><div class="grow"><b>ZenithOverdrive ${esc(status.version || '1.2.0')}</b><small>The tray app uses about 1 MB of RAM. This window uses none once it's closed.</small></div></div></div>`;
+  $$('[data-hk]').forEach((b) => (b.onclick = () => {
+    $$('.key.rec').forEach((x) => x.classList.remove('rec')); b.classList.add('rec'); b.textContent = 'Press keys…';
+    const h = async (e) => { e.preventDefault(); if (e.key === 'Escape') { b.textContent = s[b.dataset.hk]; b.classList.remove('rec'); removeEventListener('keydown', h, true); return; }
+      const n = keyName(e); if (!n) return; s[b.dataset.hk] = n; b.textContent = n; b.classList.remove('rec'); removeEventListener('keydown', h, true); await saveSettings(s); toast(`Shortcut set to ${n}`); };
+    addEventListener('keydown', h, true);
+  }));
+  $('#startup').onchange = async (e) => { if (await send(7)) { setTimeout(async () => { e.target.checked = await invoke('startup_on'); }, 1500); toast(e.target.checked ? 'Starts with Windows' : 'Won\'t start with Windows'); } else e.target.checked = !e.target.checked; };
+}
+
+const VIEWS = { home, apps, games, svc, zen, set };
+refreshStatus().then(() => go('home'));

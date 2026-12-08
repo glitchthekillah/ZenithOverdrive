@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "What the ZenithOverdrive window may call.",
+  "windows": ["main"],
+  "permissions": ["core:default", "core:window:allow-start-dragging", "core:window:allow-minimize", "core:window:allow-close", "core:window:allow-toggle-maximize"]
+}
