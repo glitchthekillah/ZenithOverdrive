@@ -11,9 +11,12 @@ A tiny Windows tray app that strips your PC down to what you actually need while
 
 ## Usage
 
-1. Download `ZenithOverdrive.exe` from [Releases](../../releases) and put it in its own folder.
-2. Run it (it asks for admin so it can stop background services).
-3. Right-click the tray icon, or press **Ctrl+Alt+G** / double-click the icon to toggle modes.
+1. Download `ZenithOverdrive.exe` and `ZenithOverdrive-UI.exe` from [Releases](../../releases) and put them in the same folder.
+2. Run `ZenithOverdrive.exe` (it asks for admin so it can stop background services).
+3. Press **Ctrl+Alt+G** or right-click the tray icon to toggle modes.
+4. Press **Ctrl+Alt+O** (or double-click the tray icon) to open the settings app: apps that stay, games that switch Gaming Mode on by themselves, services, Zenith apps, shortcuts. It closes completely when you're done, so it uses no memory while you play.
+
+If something crashes, the settings app offers to send an anonymous crash report (the error, the version and your specs; never your files). Choose Ask, Always or Never in Settings > Look.
 
 Green orb = Gaming Mode. Grey orb = Normal Mode.
 
