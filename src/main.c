@@ -124,7 +124,7 @@ static void parseKey(const char *v, UINT *mod, UINT *key) {
     for (const char *p = v;; p++) {
         if (*p == '+' || !*p) { t[n] = 0;
             if (!lstrcmpiA(t, "ctrl")) m |= MOD_CONTROL; else if (!lstrcmpiA(t, "alt")) m |= MOD_ALT; else if (!lstrcmpiA(t, "shift")) m |= MOD_SHIFT; else if (!lstrcmpiA(t, "win")) m |= MOD_WIN;
-            else if (n == 1) k = (UINT)CharUpperA((LPSTR)(INT_PTR)(unsigned char)t[0]);
+            else if (n == 1) k = (UINT)(t[0] >= 'a' && t[0] <= 'z' ? t[0] - 32 : t[0]);
             else if ((t[0] == 'F' || t[0] == 'f') && n <= 3) { int f = atoi(t + 1); if (f >= 1 && f <= 24) k = VK_F1 + f - 1; }
             n = 0; if (!*p) break; }
         else if (*p != ' ' && n < 31) t[n++] = *p;
@@ -587,6 +587,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         case 3: loadSettings(); loadGames(); registerKeys(); if (gaming) { loadConfig(); loadServices(); } writeStatus(); break;
         case 4: noConfirm = TRUE; closeAll(); noConfirm = FALSE; writeStatus(); break;
         case 5: loadConfig(); trimApps(); break;
+        case 7: toggleStartup(); break;
         case 6: { WCHAR lp[MAX_PATH]; wsprintfW(lp, L"%sdry-run.log", dir);
             dryLog = CreateFileW(lp, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
             BOOL g = gaming; DWORD k = killed; int nk = nknown, nr = nroots;

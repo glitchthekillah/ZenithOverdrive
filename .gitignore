@@ -3,3 +3,9 @@
 whitelist.txt
 services.txt
 _test/
+ui/node_modules/
+ui/src-tauri/target/
+ui/src-tauri/gen/
+status.json
+settings.ini
+games.txt
