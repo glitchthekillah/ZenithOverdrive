@@ -47,27 +47,32 @@ async function refreshStatus() {
   try { status = JSON.parse((await invoke('read', { name: 'status.json' })) || '{}'); } catch { status = {}; }
   document.body.classList.toggle('gaming', alive && !!status.gaming);
 }
-const offline = () => (alive ? '' : `<div class="offline">${I(IC.info)}<div class="grow" style="flex:1"><b>ZenithOverdrive isn't running</b><br><small style="color:var(--mute)">This window is just the settings. The tray app does the work.</small></div><button class="btn go" id="startcore">Start it</button></div>`);
+const offline = () => (alive && !status.version ? `<div class="offline">${I(IC.info)}<div style="flex:1"><b>An older ZenithOverdrive is running</b><br><small style="color:var(--mute)">It can't take commands from this app. Right-click its tray icon, choose Exit, then press Start.</small></div><button class="btn go" id="startcore">Start</button></div>` : alive ? '' : `<div class="offline">${I(IC.info)}<div class="grow" style="flex:1"><b>ZenithOverdrive isn't running</b><br><small style="color:var(--mute)">This window is just the settings. The tray app does the work.</small></div><button class="btn go" id="startcore">Start it</button></div>`);
 function wireOffline() { const b = $('#startcore'); if (b) b.onclick = async () => { if (await invoke('start_core')) { toast('Starting…'); setTimeout(() => go(page), 2500); } else toast('ZenithOverdrive.exe isn\'t next to this app.'); }; }
 const dur = (s) => { const m = Math.floor(s / 60), h = Math.floor(m / 60); return h ? `${h}h ${m % 60}m` : m ? `${m}m` : `${Math.max(0, Math.floor(s))}s`; };
 const ago = (t) => dur(Date.now() / 1000 - t) + ' ago';
 
+// The lightning strikes the logo when Gaming Mode comes on (from here, the hotkey or a game starting)
+let wasGaming = null;
+function ignite() { document.body.classList.remove('ignite'); void document.body.offsetWidth; document.body.classList.add('ignite'); setTimeout(() => document.body.classList.remove('ignite'), 1600); }
 // ---- Overview ----
 async function home() {
   await refreshStatus();
-  const g = alive && status.gaming, closed = status.closed || 0, freed = status.freedMB || 0, stopped = (status.stopped || []).length;
+  const g = alive && status.gaming;
+  if (wasGaming === false && g) setTimeout(ignite, 50); wasGaming = !!g;
+  const closed = status.closed || 0, freed = status.freedMB || 0, stopped = (status.stopped || []).length;
   const s = await readSettings();
   $('#view').innerHTML = `${offline()}
-    <div class="card hero"><div class="big-orb"></div><div class="txt">
+    <div class="card hero"><div class="big-orb"><img class="off" src="logo-normal.svg" alt=""><img class="on" src="logo.svg" alt=""><i class="ring"></i><i class="ring r2"></i><i class="ring r3"></i><svg class="bolt" viewBox="0 0 256 256"><path d="M140 70 L100 136 H126 L114 188 L158 116 H131 Z"/></svg></div><div class="txt">
       <div class="state">${g ? 'Gaming Mode' : 'Normal Mode'}${g && status.auto ? '<span class="badge">' + I(IC.bolt) + 'Auto</span>' : ''}</div>
       <p>${g ? `Everything you don't need is closed and kept closed. On for ${dur(Date.now() / 1000 - status.since)}.` : `Hands off. Press ${esc(s.GamingHotkey)} or the button to strip your PC down for a game.`}</p>
       <div class="acts"><button class="btn go" id="toggle">${I(IC.bolt)}${g ? 'Back to Normal Mode' : 'Start Gaming Mode'}</button><button class="btn" id="closeall">${I(IC.broom)}Close All</button><button class="btn" id="trim">${I(IC.leaf)}Trim RAM now</button><button class="btn" id="preview">${I(IC.eye)}Preview Gaming Mode</button></div></div></div>
     <div class="stats"><div class="stat"><b>${closed.toLocaleString()}</b><span>Apps closed</span></div><div class="stat"><b>${freed >= 1024 ? (freed / 1024).toFixed(1) + ' GB' : freed + ' MB'}</b><span>RAM freed</span></div><div class="stat"><b>${stopped}</b><span>Services paused</span></div><div class="stat"><b>${g ? dur(Date.now() / 1000 - status.since) : '–'}</b><span>In Gaming Mode</span></div></div>
-    <div class="cols"><div class="card"><h2>Closed this session</h2>${(status.recent || []).length ? status.recent.map((r) => `<div class="row"><div class="grow"><b>${esc(r.name)}</b><small>${ago(r.t)}</small></div><span class="pill">${r.mb} MB</span></div>`).join('') : '<p class="list-empty">Nothing yet.</p>'}</div>
+    <div class="cols"><div class="card"><h2>Closed this session</h2>${(status.recent || []).length ? status.recent.map((r) => `<div class="row app">${appIcon(byName(r.name))}<div class="grow"><b>${esc(byName(r.name).title || r.name.replace(/\.exe$/i, ''))}</b><small>${esc(r.name)} · ${ago(r.t)}</small></div><span class="pill">${r.mb} MB</span></div>`).join('') : '<p class="list-empty">Nothing yet.</p>'}</div>
       <div class="card"><h2>Services paused</h2>${stopped ? status.stopped.map((n) => `<div class="row"><div class="grow"><b>${esc(n)}</b></div><span class="pill g">Paused</span></div>`).join('') : '<p class="list-empty">None right now. They\'re paused in Gaming Mode and come back in Normal Mode.</p>'}</div></div>
     <div id="prev"></div>`;
   wireOffline();
-  $('#toggle').onclick = async () => { if (await send(g ? 2 : 1)) { toast(g ? 'Normal Mode' : 'Gaming Mode on'); setTimeout(home, 700); } };
+  $('#toggle').onclick = async () => { if (!(await send(g ? 2 : 1))) return; if (!g) ignite(); toast(g ? 'Normal Mode' : 'Gaming Mode on'); setTimeout(home, 900); };
   $('#closeall').onclick = async () => { if (!confirm('Close every app and go back to a clean desktop? Unsaved work in other apps will be lost.')) return; if (await send(4)) toast('Closing everything…'); };
   $('#trim').onclick = async () => { if (await send(5)) toast('Trimmed the RAM of apps marked Trim RAM'); };
   $('#preview').onclick = async () => {
@@ -81,6 +86,12 @@ async function home() {
   clearTimeout(home.t); home.t = setTimeout(() => page === 'home' && home(), 4000);
 }
 
+// An app shown the way you know it: its icon, its real name, then the .exe underneath
+const APPI = '<svg class="ic" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 9h16"/></svg>';
+const appIcon = (p) => `<span class="aico">${p?.icon ? `<img src="${p.icon}" alt="">` : APPI}</span>`;
+const appRow = (p, right) => `<div class="row app">${appIcon(p)}<div class="grow"><b>${esc(p.title && p.title.toLowerCase() !== p.name.toLowerCase().replace(/\.exe$/, '') ? p.title : p.name.replace(/\.exe$/i, ''))}</b><small>${esc(p.name)}${p.mb != null ? ` · ${p.mb.toLocaleString()} MB in use` : ''}</small></div>${right}</div>`;
+let PROCS = null; const procs = async (fresh) => (PROCS && !fresh ? PROCS : (PROCS = await invoke('processes')));
+const byName = (n) => (PROCS || []).find((p) => p.name.toLowerCase() === n.toLowerCase()) || { name: n };
 // ---- Apps that stay (whitelist.txt) ----
 const MODES = [['', 'Keep'], ['+', 'Keep + what it opens'], ['~', 'Keep + trim RAM']];
 async function apps() {
@@ -91,13 +102,13 @@ async function apps() {
   $('#view').innerHTML = `<h1>Apps that stay</h1><p class="lead">These survive Gaming Mode, along with their own helper processes. Game launchers (Steam, the other big launchers) keep everything they start, so your games are safe. Anything else gets closed.</p>
     <div class="card"><div id="wl"></div></div>
     <div class="card"><h2>Add a running app</h2><label class="search">${I(IC.search)}<input id="q" placeholder="Search running apps"></label><div class="pick" id="pick"><p class="list-empty">Loading…</p></div></div>`;
-  const paint = () => { $('#wl').innerHTML = list.length ? list.map((x, i) => `<div class="row"><div class="grow"><b>${esc(x.name)}</b></div><span class="seg">${MODES.map(([f, l]) => `<button data-i="${i}" data-f="${f}" class="${x.flag === f ? 'on' : ''}">${l}</button>`).join('')}</span><button class="x" data-del="${i}" aria-label="Remove">${I(IC.x)}</button></div>`).join('') : '<p class="list-empty">Nothing here. Everything you didn\'t open yourself will close in Gaming Mode.</p>'; };
+  const paint = () => { $('#wl').innerHTML = list.length ? list.map((x, i) => `<div class="row app">${appIcon(byName(x.name))}<div class="grow"><b>${esc(byName(x.name).title || x.name.replace(/\.exe$/i, ''))}</b><small>${esc(x.name)}</small></div><span class="seg">${MODES.map(([f, l]) => `<button data-i="${i}" data-f="${f}" class="${x.flag === f ? 'on' : ''}">${l}</button>`).join('')}</span><button class="x" data-del="${i}" aria-label="Remove">${I(IC.x)}</button></div>`).join('') : '<p class="list-empty">Nothing here. Everything you didn\'t open yourself will close in Gaming Mode.</p>'; };
   paint();
   $('#wl').onclick = (e) => { const b = e.target.closest('[data-f]'), d = e.target.closest('[data-del]');
     if (b) { list[+b.dataset.i].flag = b.dataset.f; paint(); save(); } if (d) { list.splice(+d.dataset.del, 1); paint(); save(); } };
-  const procs = await invoke('processes');
+  const all = await procs(true); paint();
   const paintPick = () => { const q = $('#q').value.trim().toLowerCase(), have = new Set(list.map((x) => x.name.toLowerCase()));
-    $('#pick').innerHTML = procs.filter((p) => !have.has(p.name.toLowerCase()) && (!q || p.name.toLowerCase().includes(q))).slice(0, 80).map((p) => `<div class="row"><div class="grow"><b>${esc(p.name)}</b><small class="mono">${esc(p.path)}</small></div><span class="pill">${p.mb} MB</span><button class="btn small" data-add="${esc(p.name)}">${I(IC.plus)}Keep</button></div>`).join('') || '<p class="list-empty">No matches.</p>'; };
+    $('#pick').innerHTML = all.filter((p) => !have.has(p.name.toLowerCase()) && (!q || p.name.toLowerCase().includes(q) || (p.title || '').toLowerCase().includes(q))).slice(0, 80).map((p) => appRow(p, `<button class="btn small" data-add="${esc(p.name)}">${I(IC.plus)}Keep</button>`)).join('') || '<p class="list-empty">No matches.</p>'; };
   paintPick(); $('#q').oninput = paintPick;
   $('#pick').onclick = (e) => { const a = e.target.closest('[data-add]'); if (a) { list.push({ flag: '', name: a.dataset.add }); paint(); paintPick(); save(); } };
 }
@@ -111,11 +122,11 @@ async function games() {
     <div class="card"><h2>Your games</h2><div id="gl"></div></div>
     <div class="card"><h2>Add a running game</h2><label class="search">${I(IC.search)}<input id="q" placeholder="Search running apps"></label><div class="pick" id="pick"><p class="list-empty">Loading…</p></div></div>`;
   $('#auto').onchange = async (e) => { s.AutoGamingMode = e.target.checked ? '1' : '0'; await saveSettings(s); toast('Saved'); };
-  const paint = () => { $('#gl').innerHTML = items.length ? items.map((n, i) => `<div class="row"><div class="grow"><b>${esc(n)}</b></div><button class="x" data-del="${i}" aria-label="Remove">${I(IC.x)}</button></div>`).join('') : '<p class="list-empty">No games yet. Start your game, then add it from the list below.</p>'; };
+  const paint = () => { $('#gl').innerHTML = items.length ? items.map((n, i) => `<div class="row app">${appIcon(byName(n))}<div class="grow"><b>${esc(byName(n).title || n.replace(/\.exe$/i, ''))}</b><small>${esc(n)}</small></div><button class="x" data-del="${i}" aria-label="Remove">${I(IC.x)}</button></div>`).join('') : '<p class="list-empty">No games yet. Start your game, then add it from the list below.</p>'; };
   paint(); $('#gl').onclick = (e) => { const d = e.target.closest('[data-del]'); if (d) { items.splice(+d.dataset.del, 1); paint(); save(); } };
-  const procs = await invoke('processes');
+  const all = await procs(true); paint();
   const paintPick = () => { const q = $('#q').value.trim().toLowerCase(), have = new Set(items.map((x) => x.toLowerCase()));
-    $('#pick').innerHTML = procs.filter((p) => !have.has(p.name.toLowerCase()) && (!q || p.name.toLowerCase().includes(q))).slice(0, 80).map((p) => `<div class="row"><div class="grow"><b>${esc(p.name)}</b><small class="mono">${esc(p.path)}</small></div><span class="pill">${p.mb} MB</span><button class="btn small" data-add="${esc(p.name)}">${I(IC.plus)}Add</button></div>`).join('') || '<p class="list-empty">No matches.</p>'; };
+    $('#pick').innerHTML = all.filter((p) => !have.has(p.name.toLowerCase()) && (!q || p.name.toLowerCase().includes(q) || (p.title || '').toLowerCase().includes(q))).slice(0, 80).map((p) => appRow(p, `<button class="btn small" data-add="${esc(p.name)}">${I(IC.plus)}Add</button>`)).join('') || '<p class="list-empty">No matches.</p>'; };
   paintPick(); $('#q').oninput = paintPick;
   $('#pick').onclick = (e) => { const a = e.target.closest('[data-add]'); if (a) { items.push(a.dataset.add); paint(); paintPick(); save(); } };
 }
@@ -177,4 +188,4 @@ async function set() {
 }
 
 const VIEWS = { home, apps, games, svc, zen, set };
-refreshStatus().then(() => go('home'));
+refreshStatus().then(() => go('home')); procs();
