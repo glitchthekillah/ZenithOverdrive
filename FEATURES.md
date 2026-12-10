@@ -14,6 +14,7 @@ Platform: Windows tray app (runs as admin) with a settings window (Ctrl+Alt+O).
 - Pages: overview, apps that stay, games, services, Zenith apps (real logos, toggles), settings, Look.
 - Zenith liquid sky in green, logo ignite animation, green spread animation when Gaming Mode starts.
 - Old-version detection; tray menu with Open ZenithOverdrive at the top.
+- Start asks for admin up front; preview stays open through refresh and keeps your scroll.
 
 ## Reports
 - Anonymous crash reports for the tray app and window (asks first); smoothness guard with a switch back.
