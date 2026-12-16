@@ -7,7 +7,7 @@
 //   ZenithReport.report(error, { kind: 'error', extra: {...} })   // report something by hand
 (() => {
   if (window.ZenithReport) return;
-  const URL_ = 'https://accounts.glitchthekillah.com/v1/report';
+  const URL_ = 'https://accounts.zenithapp.dev/v1/report';
   const KEY = 'zenith-report', st = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } })();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch {} };
   let cfg = { app: 'Zenith', version: '' }, seen = new Set(), queue = [], open = false;
