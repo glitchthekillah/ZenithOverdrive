@@ -9,6 +9,10 @@ A tiny Windows tray app that strips your PC down to what you actually need while
 - **Close All**: one click back to a clean desktop. Closes every app (whitelist ignored) and minimizes what's left, like a fresh boot.
 - Pure C + Win32, no runtime. About **100 KB of RAM** while running.
 
+<p align="center"><img src="docs/images/shot1.jpg" alt="ZenithOverdrive in Normal Mode" width="100%"></p>
+
+<p align="center"><img src="docs/images/shot4.jpg" alt="Apps that stay" width="49%"> <img src="docs/images/shot3.jpg" alt="Games that switch Gaming Mode on" width="49%"></p>
+
 ## Usage
 
 1. Download `ZenithOverdrive.exe` and `ZenithOverdrive-UI.exe` from [Releases](../../releases) and put them in the same folder.
