@@ -183,7 +183,7 @@ async function zen() {
   $('#view').innerHTML = `<h1>Zenith apps</h1><p class="lead">How Gaming Mode treats your other Zenith apps. To install, update or launch them, use Zenith Hub.</p>
     <div class="zfamily">${[['zenith', 'Zenith'], ['clipper', 'ZenithClipper'], ['tracker', 'Zenith Tracker'], ['tales', 'Zenith Tales'], ['hub', 'Zenith Hub']].map(([n, name]) => `<figure><img src="logos/${n}.png" alt="" draggable="false"><figcaption>${name}</figcaption></figure>`).join('')}</div>
     <div class="note">${I(IC.info)}<span>By default the Zenith Tracker and ZenithClipper keep running, so your plays are logged and you can still clip. Other Zenith apps close until you're done gaming.</span></div>
-    <div class="card">${t('KeepTracker', 'Keep the Zenith Tracker running', 'Songs you play while gaming still land on your Catalogued profile.', ['tracker'])}
+    <div class="card">${t('KeepTracker', 'Keep the Zenith Tracker running', 'Songs you play while gaming still land on your Libra profile.', ['tracker'])}
       ${t('KeepClipper', 'Keep ZenithClipper running', 'So you can save clips of your game.', ['clipper'])}
       ${t('CloseOtherZenithApps', 'Close other Zenith apps', 'Zenith, Zenith Tales and the rest close in Gaming Mode, like any app you didn\'t open. Turn this off to keep them all.', ['zenith', 'tales', 'hub'])}
       ${t('QuietZenithApps', 'Ask Zenith apps to go quiet', 'Zenith apps that stay open pause heavy background work (library scans, downloads, image caching) until Gaming Mode ends.')}
