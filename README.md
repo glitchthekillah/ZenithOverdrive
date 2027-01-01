@@ -60,3 +60,7 @@ Run `ZenithOverdrive.exe --dry-run` to write `dry-run.log` listing what Gaming M
 pip install ziglang
 build.bat
 ```
+
+## Credits
+
+Created by glitch: idea, features, design direction and technical direction, including the choice of languages and frameworks. Code written with Claude, an AI by Anthropic.
