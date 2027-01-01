@@ -118,6 +118,7 @@ const isZenith = (n) => /^zenith/i.test(n);
 // Helpers ride along with their app: SpotifyLauncher with Spotify, steamwebhelper with Steam, ZenithClipper.Recorder with ZenithClipper
 const base = (n) => n.toLowerCase().replace(/\.exe$/, '');
 const parentOf = (n, all) => all.find((o) => o !== n && base(n).startsWith(base(o)) && base(n).length > base(o).length);
+// In the lists below the second press of a double click on a row's x is left alone (e.detail): the next row is under it by then
 // ---- Apps that stay (whitelist.txt) ----
 const MODES = [['', 'Keep'], ['+', 'Keep + what it opens'], ['~', 'Keep + trim RAM']];
 async function apps() {
@@ -134,7 +135,7 @@ async function apps() {
     $('#wl').innerHTML = (shown.length ? shown.map(([x, i]) => `<div class="row app">${appIcon(byName(x.name))}<div class="grow"><b>${esc(byName(x.name).title || x.name.replace(/\.exe$/i, ''))}</b><small>${esc([x.name, ...kids(x).map((k) => k.name)].join(' + '))}</small></div><span class="seg">${MODES.map(([f, l]) => `<button data-i="${i}" data-f="${f}" class="${x.flag === f ? 'on' : ''}">${l}</button>`).join('')}</span><button class="x" data-del="${i}" aria-label="Remove">${I(IC.x)}</button></div>`).join('') : '<p class="list-empty">Nothing here. Everything you didn\'t open yourself will close in Gaming Mode.</p>')
       + (names.some(isZenith) ? `<div class="note" style="margin:12px 0 0">${I(IC.info)}<span>Zenith apps are handled on their own. <a href="#" data-page="zen" style="color:var(--g)">Zenith apps</a> decides which stay open.</span></div>` : ''); };
   paint(); learn(list.map((x) => x.name)).then(paint);
-  $('#wl').onclick = (e) => { const b = e.target.closest('[data-f]'), d = e.target.closest('[data-del]');
+  $('#wl').onclick = (e) => { const b = e.target.closest('[data-f]'), d = e.detail < 2 && e.target.closest('[data-del]');
     const names = list.map((x) => x.name);
     if (b) { const x = list[+b.dataset.i]; x.flag = b.dataset.f; for (const y of list) if (parentOf(y.name, names) === x.name && b.dataset.f !== '~') y.flag = b.dataset.f; paint(); save(); }
     if (d) { const x = list[+d.dataset.del]; for (let j = list.length - 1; j >= 0; j--) if (list[j] === x || parentOf(list[j].name, names) === x.name) list.splice(j, 1); paint(); save(); } };
@@ -155,7 +156,7 @@ async function games() {
     <div class="card"><h2>Add a running game</h2><label class="search">${I(IC.search)}<input id="q" placeholder="Search running apps"></label><div class="pick" id="pick"><p class="list-empty">Loading…</p></div></div>`;
   $('#auto').onchange = async (e) => { s.AutoGamingMode = e.target.checked ? '1' : '0'; await saveSettings(s); toast('Saved'); };
   const paint = () => { if (here()) $('#gl').innerHTML = items.length ? items.map((n, i) => `<div class="row app">${appIcon(byName(n))}<div class="grow"><b>${esc(byName(n).title || n.replace(/\.exe$/i, ''))}</b><small>${esc(n)}</small></div><button class="x" data-del="${i}" aria-label="Remove">${I(IC.x)}</button></div>`).join('') : '<p class="list-empty">No games yet. Start your game, then add it from the list below.</p>'; };
-  paint(); learn(items).then(paint); $('#gl').onclick = (e) => { const d = e.target.closest('[data-del]'); if (d) { items.splice(+d.dataset.del, 1); paint(); save(); } };
+  paint(); learn(items).then(paint); $('#gl').onclick = (e) => { const d = e.detail < 2 && e.target.closest('[data-del]'); if (d) { items.splice(+d.dataset.del, 1); paint(); save(); } };
   const all = await procs(true); if (!here()) return; paint();
   const paintPick = () => { const q = $('#q').value.trim().toLowerCase(), have = new Set(items.map((x) => x.toLowerCase()));
     $('#pick').innerHTML = all.filter((p) => !have.has(p.name.toLowerCase()) && (!q || p.name.toLowerCase().includes(q) || (p.title || '').toLowerCase().includes(q))).slice(0, 80).map((p) => appRow(p, `<button class="btn small" data-add="${esc(p.name)}">${I(IC.plus)}Add</button>`)).join('') || '<p class="list-empty">No matches.</p>'; };
@@ -173,7 +174,7 @@ async function svc() {
   const all = await invoke('services'); if (!here()) return; const by = Object.fromEntries(all.map((x) => [x.name.toLowerCase(), x]));
   const save = async () => { await writeList('services.txt', head, items); await send(3); toast('Saved'); };
   const paint = () => { $('#sl').innerHTML = items.length ? items.map((n, i) => { const x = by[n.toLowerCase()]; return `<div class="row"><div class="grow"><b>${esc(x?.display || n)}</b><small class="mono">${esc(n)}</small></div>${!x ? '<span class="pill">Not installed</span>' : x.running ? '<span class="pill g">Running</span>' : '<span class="pill">Stopped</span>'}<button class="x" data-del="${i}" aria-label="Remove">${I(IC.x)}</button></div>`; }).join('') : '<p class="list-empty">No services listed.</p>'; };
-  paint(); $('#sl').onclick = (e) => { const d = e.target.closest('[data-del]'); if (d) { items.splice(+d.dataset.del, 1); paint(); save(); } };
+  paint(); $('#sl').onclick = (e) => { const d = e.detail < 2 && e.target.closest('[data-del]'); if (d) { items.splice(+d.dataset.del, 1); paint(); save(); } };
   const paintPick = () => { const q = $('#q').value.trim().toLowerCase(), have = new Set(items.map((x) => x.toLowerCase()));
     $('#pick').innerHTML = q.length < 2 ? '<p class="list-empty">Type at least 2 letters.</p>' : all.filter((x) => !have.has(x.name.toLowerCase()) && (x.name.toLowerCase().includes(q) || x.display.toLowerCase().includes(q))).slice(0, 60).map((x) => { const p = PROTECTED.has(x.name.toLowerCase()); return `<div class="row"><div class="grow"><b>${esc(x.display)}</b><small class="mono">${esc(x.name)}</small></div>${p ? '<span class="pill w">Protected</span>' : `<button class="btn small" data-add="${esc(x.name)}">${I(IC.plus)}Pause in Gaming Mode</button>`}</div>`; }).join('') || '<p class="list-empty">No matches.</p>'; };
   paintPick(); $('#q').oninput = paintPick;
