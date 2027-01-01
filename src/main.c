@@ -28,7 +28,7 @@
 #define ID_UIHOT    10
 #define TIMER_AUTO  2
 #define AUTO_MS     3000
-#define OD_VERSION  L"1.2.0"
+#define OD_VERSION  L"1.2.4"                                // the only place; release.ps1 checks it against the release
 #define TIMER_SCAN  1
 #define SCAN_MS     1000
 #define MAXP        4096
@@ -187,8 +187,8 @@ static void jstr(char **o, const WCHAR *w) {
 }
 static void writeStatus(void) {
     static char b[16384]; char *o = b;
-    o += wsprintfA(o, "{\"version\":\"1.2.0\",\"gaming\":%d,\"auto\":%d,\"since\":%lu,\"closed\":%lu,\"freedMB\":%lu,\"recent\":[",
-        gaming, autoOn, since, killed, (DWORD)(freedBytes >> 20));
+    o += wsprintfA(o, "{\"version\":\"%ls\",\"gaming\":%d,\"auto\":%d,\"since\":%lu,\"closed\":%lu,\"freedMB\":%lu,\"recent\":[",
+        OD_VERSION, gaming, autoOn, since, killed, (DWORD)(freedBytes >> 20));
     for (int i = 0; i < ngone; i++) { Gone *g = &gone[(gonePos - 1 - i + 32) % 32]; if (i) *o++ = ',';
         o += wsprintfA(o, "{\"name\":"); jstr(&o, g->name); o += wsprintfA(o, ",\"mb\":%lu,\"t\":%lu}", g->mb, g->t); }
     o += wsprintfA(o, "],\"stopped\":[");
@@ -452,7 +452,7 @@ static void scan(BOOL initial) {
             if (isZenith(cur[i].name) && !toldZenith && S.notify) {
                 toldZenith = TRUE; nid.uFlags |= NIF_INFO; nid.dwInfoFlags = NIIF_INFO;
                 lstrcpyW(nid.szInfoTitle, L"Zenith apps closed for gaming");
-                lstrcpyW(nid.szInfo, L"Zenith apps you weren't using were closed. The Tracker and ZenithClipper keep running. Change this in ZenithOverdrive (Ctrl+Alt+O) > Zenith apps.");
+                lstrcpyW(nid.szInfo, L"Zenith apps you weren't using were closed. Choose which ones stay open in ZenithOverdrive, under Zenith apps.");
                 Shell_NotifyIconW(NIM_MODIFY, &nid); nid.uFlags &= ~NIF_INFO;
             }
         }
@@ -625,11 +625,18 @@ static void autoCheck(void) {
     else if (found) autoIdle = 0;
 }
 
+// The menu shows the shortcuts as they are set, not as they came
+static WCHAR *keyText(WCHAR *t, const WCHAR *what, UINT m, UINT k) {
+    WCHAR c[8]; if (k >= VK_F1 && k <= VK_F24) wsprintfW(c, L"F%u", k - VK_F1 + 1); else { c[0] = (WCHAR)k; c[1] = 0; }
+    wsprintfW(t, L"%s%s%s%s%s%s", what, m & MOD_CONTROL ? L"Ctrl+" : L"", m & MOD_ALT ? L"Alt+" : L"", m & MOD_SHIFT ? L"Shift+" : L"", m & MOD_WIN ? L"Win+" : L"", c);
+    return t;
+}
+
 static void menu(void) {
-    HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING | MF_DEFAULT, ID_UI, L"Open ZenithOverdrive\tCtrl+Alt+O");
+    HMENU m = CreatePopupMenu(); WCHAR t[96];
+    AppendMenuW(m, MF_STRING | MF_DEFAULT, ID_UI, keyText(t, L"Open ZenithOverdrive\t", S.uMod, S.uKey));
     AppendMenuW(m, MF_SEPARATOR, 0, 0);
-    AppendMenuW(m, MF_STRING | (gaming ? MF_CHECKED : 0), ID_GAMING, L"Gaming Mode\tCtrl+Alt+G");
+    AppendMenuW(m, MF_STRING | (gaming ? MF_CHECKED : 0), ID_GAMING, keyText(t, L"Gaming Mode\t", S.gMod, S.gKey));
     AppendMenuW(m, MF_STRING | (!gaming ? MF_CHECKED : 0), ID_NORMAL, L"Normal Mode");
     AppendMenuW(m, MF_SEPARATOR, 0, 0);
     AppendMenuW(m, MF_STRING, ID_CLOSEALL, L"Close All (clean desktop)");
