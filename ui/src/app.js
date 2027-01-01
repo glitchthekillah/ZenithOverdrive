@@ -84,7 +84,7 @@ async function home() {
       <div class="card"><h2>Services paused</h2>${stopped ? status.stopped.map((n) => `<div class="row"><div class="grow"><b>${esc(n)}</b></div><span class="pill g">Paused</span></div>`).join('') : '<p class="list-empty">None right now. They\'re paused in Gaming Mode and come back in Normal Mode.</p>'}</div></div>
     <div id="prev"></div>`;
   wireOffline();
-  $('#toggle').onclick = async () => { if (!(await send(g ? 2 : 1))) return; if (!g) ignite(); toast(g ? 'Normal Mode' : 'Gaming Mode on'); setTimeout(() => here() && home(), 900); };
+  $('#toggle').onclick = async (e) => { const b = e.currentTarget; b.disabled = true; if (!(await send(g ? 2 : 1))) { b.disabled = false; return; } if (!g) ignite(); toast(g ? 'Normal Mode' : 'Gaming Mode on'); setTimeout(() => here() && home(), 900); };
   $('#closeall').onclick = async () => { if (!confirm('Close every app and go back to a clean desktop? Unsaved work in other apps will be lost.')) return; if (await send(4)) toast('Closing everything…'); };
   $('#trim').onclick = async () => { if (await send(5)) toast('Trimmed the RAM of apps marked Trim RAM'); };
   $('#preview').onclick = async () => {
