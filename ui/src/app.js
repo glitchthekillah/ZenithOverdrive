@@ -39,7 +39,7 @@ function nav() {
 }
 let turn = 0;   // goes up with every page change, so an answer that comes late is dropped instead of drawn over the page you're on
 const stay = () => { const n = turn; return () => n === turn; };
-async function go(p) { if (p !== page) PREVIEW = ''; turn++; stopRec?.(); page = p; nav(); $('#view').scrollTop = 0; await VIEWS[p](); }
+async function go(p, stay) { if (p !== page) PREVIEW = ''; turn++; stopRec?.(); page = p; nav(); if (!stay) $('#view').scrollTop = 0; await VIEWS[p](); }
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-page]'); if (b) go(b.dataset.page); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.querySelector('.key.rec')) win.close(); });
 $('#wclose').onclick = () => win.close(); $('#wmin').onclick = () => win.minimize();
@@ -229,8 +229,8 @@ async function set() {
 }
 
 document.addEventListener('click', (e) => {
-  const f = e.target.closest('[data-fx]'); if (f) { try { localStorage.setItem('od-fx', f.dataset.fx); localStorage.removeItem('od-lowfx'); } catch {} applyFx(); go('set'); }
-  const r = e.target.closest('[data-rep]'); if (r) { try { localStorage.setItem('od-rep', r.dataset.rep); } catch {} syncRep(); go('set'); }
+  const f = e.target.closest('[data-fx]'); if (f) { try { localStorage.setItem('od-fx', f.dataset.fx); localStorage.removeItem('od-lowfx'); } catch {} applyFx(); go('set', true); }
+  const r = e.target.closest('[data-rep]'); if (r) { try { localStorage.setItem('od-rep', r.dataset.rep); } catch {} syncRep(); go('set', true); }   // a choice low on the page keeps you there
 });
 
 const VIEWS = { home, apps, games, svc, zen, set };
