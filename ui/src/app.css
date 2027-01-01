@@ -104,6 +104,7 @@ body.liquid .blobs{display:none}
 .pick{overflow-x:hidden}
 .cols>*{min-width:0}.row .grow{min-width:0}.row .grow b,.row .grow small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row.svc .pill{flex:none}.pill.on{background:rgba(var(--g-rgb),.16);color:var(--g)}
+.row:not(.app):not(.svc) .grow small{white-space:normal}
 details.idle{margin-top:8px}details.idle summary{cursor:pointer;color:var(--muted,#8a948e);font-size:13px;padding:8px 0;list-style:none}details.idle summary::before{content:"+ "}details.idle[open] summary::before{content:"- "}
 /* Lighter effects (Settings > Look > Effects, or switched on by itself when this window runs slowly) */
 body.lowfx *,body.lowfx *::before,body.lowfx *::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
