@@ -37,7 +37,9 @@ async function saveSettings(s) {
 function nav() {
   $('#nav').innerHTML = PAGES.map(([k, l, ic]) => `<button class="${k === page ? 'on' : ''}" data-page="${k}">${I(IC[ic])}${l}</button>`).join('') + `<span class="grow"></span><span class="ver">ZenithOverdrive ${esc(status.version || '1.2.0')}</span>`;
 }
-async function go(p) { if (p !== page) PREVIEW = ''; page = p; nav(); $('#view').scrollTop = 0; await VIEWS[p](); }
+let turn = 0;   // goes up with every page change, so an answer that comes late is dropped instead of drawn over the page you're on
+const stay = () => { const n = turn; return () => n === turn; };
+async function go(p) { if (p !== page) PREVIEW = ''; turn++; page = p; nav(); $('#view').scrollTop = 0; await VIEWS[p](); }
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-page]'); if (b) go(b.dataset.page); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.querySelector('.key.rec')) win.close(); });
 $('#wclose').onclick = () => win.close(); $('#wmin').onclick = () => win.minimize();
@@ -66,12 +68,12 @@ function svcPreview(lines) {
 }
 let PREVIEW = '';   // kept across the 4-second refresh so the preview stays put
 async function home() {
-  await refreshStatus();
+  const here = stay(); await refreshStatus();
   const keepY = $('#view').scrollTop;
   const g = alive && status.gaming;
   if (wasGaming === false && g) setTimeout(ignite, 50); wasGaming = !!g;
   const closed = status.closed || 0, freed = status.freedMB || 0, stopped = (status.stopped || []).length;
-  const s = await readSettings();
+  const s = await readSettings(); if (!here()) return;
   $('#view').innerHTML = `${offline()}
     <div class="card hero"><div class="big-orb"><img class="off" src="logo-normal.svg" alt=""><img class="on" src="logo.svg" alt=""><i class="ring"></i><i class="ring r2"></i><i class="ring r3"></i><svg class="bolt" viewBox="0 0 256 256"><path d="M140 70 L100 136 H126 L114 188 L158 116 H131 Z"/></svg></div><div class="txt">
       <div class="state">${g ? 'Gaming Mode' : 'Normal Mode'}${g && status.auto ? '<span class="badge">' + I(IC.bolt) + 'Auto</span>' : ''}</div>
@@ -82,7 +84,7 @@ async function home() {
       <div class="card"><h2>Services paused</h2>${stopped ? status.stopped.map((n) => `<div class="row"><div class="grow"><b>${esc(n)}</b></div><span class="pill g">Paused</span></div>`).join('') : '<p class="list-empty">None right now. They\'re paused in Gaming Mode and come back in Normal Mode.</p>'}</div></div>
     <div id="prev"></div>`;
   wireOffline();
-  $('#toggle').onclick = async () => { if (!(await send(g ? 2 : 1))) return; if (!g) ignite(); toast(g ? 'Normal Mode' : 'Gaming Mode on'); setTimeout(home, 900); };
+  $('#toggle').onclick = async () => { if (!(await send(g ? 2 : 1))) return; if (!g) ignite(); toast(g ? 'Normal Mode' : 'Gaming Mode on'); setTimeout(() => here() && home(), 900); };
   $('#closeall').onclick = async () => { if (!confirm('Close every app and go back to a clean desktop? Unsaved work in other apps will be lost.')) return; if (await send(4)) toast('Closing everything…'); };
   $('#trim').onclick = async () => { if (await send(5)) toast('Trimmed the RAM of apps marked Trim RAM'); };
   $('#preview').onclick = async () => {
@@ -90,7 +92,7 @@ async function home() {
     const log = await invoke('read', { name: 'dry-run.log' }), kill = [], prot = [], svc = [];
     for (const l of lines(log)) { if (l.startsWith('WOULD KILL')) kill.push(l.slice(10).trim()); else if (l.startsWith('SERVICE')) svc.push(l.slice(7).trim()); }
     const nm = (l) => esc(l.split('  ')[0]);
-    const apps = [...new Set(kill.map((l) => l.split(' (pid')[0].trim()))]; await learn(apps);
+    const apps = [...new Set(kill.map((l) => l.split(' (pid')[0].trim()))]; await learn(apps); if (!here()) return;
     PREVIEW = `<div class="card"><h2>If you started Gaming Mode now <button class="x" id="prevx" aria-label="Close preview" style="float:right">${I(IC.x)}</button></h2><p class="lead">Nothing was closed. This is only a preview.</p><div class="cols"><div><b>${apps.length} apps would close</b>${apps.map((n) => `<div class="row app">${appIcon(byName(n))}<div class="grow"><b>${esc(byName(n).title || n.replace(/\.exe$/i, ''))}</b><small>${esc(n)}</small></div></div>`).join('') || '<p class="list-empty">None.</p>'}</div><div><b>Services</b>${svcPreview(svc)}</div></div></div>`;
     $('#prev').innerHTML = PREVIEW; $('#prevx').onclick = () => { PREVIEW = ''; $('#prev').innerHTML = ''; };
     $('#prev').scrollIntoView({ behavior: 'smooth' });
@@ -115,7 +117,7 @@ const parentOf = (n, all) => all.find((o) => o !== n && base(n).startsWith(base(
 // ---- Apps that stay (whitelist.txt) ----
 const MODES = [['', 'Keep'], ['+', 'Keep + what it opens'], ['~', 'Keep + trim RAM']];
 async function apps() {
-  const { head, items } = await readList('whitelist.txt');
+  const here = stay(), { head, items } = await readList('whitelist.txt'); if (!here()) return;
   const parse = (s) => { const m = s.match(/^([~+]*)(.*)$/); return { flag: m[1].includes('+') ? '+' : m[1].includes('~') ? '~' : '', name: m[2] }; };
   const list = items.map(parse);
   const save = async () => { await writeList('whitelist.txt', head, list.map((x) => x.flag + x.name)); await send(3); toast('Saved'); };
@@ -123,7 +125,7 @@ async function apps() {
     <div class="card"><div id="wl"></div></div>
     <div class="card"><h2>Add a running app</h2><label class="search">${I(IC.search)}<input id="q" placeholder="Search running apps"></label><div class="pick" id="pick"><p class="list-empty">Loading…</p></div></div>`;
   const paint = () => {
-    const names = list.map((x) => x.name), shown = list.map((x, i) => [x, i]).filter(([x]) => !isZenith(x.name) && !parentOf(x.name, names));
+    if (!here()) return; const names = list.map((x) => x.name), shown = list.map((x, i) => [x, i]).filter(([x]) => !isZenith(x.name) && !parentOf(x.name, names));
     const kids = (x) => list.filter((y) => parentOf(y.name, names) === x.name);
     $('#wl').innerHTML = (shown.length ? shown.map(([x, i]) => `<div class="row app">${appIcon(byName(x.name))}<div class="grow"><b>${esc(byName(x.name).title || x.name.replace(/\.exe$/i, ''))}</b><small>${esc([x.name, ...kids(x).map((k) => k.name)].join(' + '))}</small></div><span class="seg">${MODES.map(([f, l]) => `<button data-i="${i}" data-f="${f}" class="${x.flag === f ? 'on' : ''}">${l}</button>`).join('')}</span><button class="x" data-del="${i}" aria-label="Remove">${I(IC.x)}</button></div>`).join('') : '<p class="list-empty">Nothing here. Everything you didn\'t open yourself will close in Gaming Mode.</p>')
       + (names.some(isZenith) ? `<div class="note" style="margin:12px 0 0">${I(IC.info)}<span>Zenith apps are handled on their own. <a href="#" data-page="zen" style="color:var(--g)">Zenith apps</a> decides which stay open.</span></div>` : ''); };
@@ -132,7 +134,7 @@ async function apps() {
     const names = list.map((x) => x.name);
     if (b) { const x = list[+b.dataset.i]; x.flag = b.dataset.f; for (const y of list) if (parentOf(y.name, names) === x.name && b.dataset.f !== '~') y.flag = b.dataset.f; paint(); save(); }
     if (d) { const x = list[+d.dataset.del]; for (let j = list.length - 1; j >= 0; j--) if (list[j] === x || parentOf(list[j].name, names) === x.name) list.splice(j, 1); paint(); save(); } };
-  const all = await procs(true); paint();
+  const all = await procs(true); if (!here()) return; paint();
   const paintPick = () => { const q = $('#q').value.trim().toLowerCase(), have = new Set(list.map((x) => x.name.toLowerCase()));
     $('#pick').innerHTML = all.filter((p) => !have.has(p.name.toLowerCase()) && (!q || p.name.toLowerCase().includes(q) || (p.title || '').toLowerCase().includes(q))).slice(0, 80).map((p) => appRow(p, `<button class="btn small" data-add="${esc(p.name)}">${I(IC.plus)}Keep</button>`)).join('') || '<p class="list-empty">No matches.</p>'; };
   paintPick(); $('#q').oninput = paintPick;
@@ -141,16 +143,16 @@ async function apps() {
 
 // ---- Games (games.txt + auto mode) ----
 async function games() {
-  const { head, items } = await readList('games.txt'), s = await readSettings();
+  const here = stay(), { head, items } = await readList('games.txt'), s = await readSettings(); if (!here()) return;
   const save = async () => { await writeList('games.txt', head.length ? head : ['; Games that turn Gaming Mode on by themselves (one .exe per line)'], items); await send(3); toast('Saved'); };
   $('#view').innerHTML = `<h1>Games</h1><p class="lead">Start one of these and Gaming Mode switches on by itself. Close it and, after a few seconds, you're back in Normal Mode.</p>
     <div class="card"><label class="tog"><input type="checkbox" id="auto" ${s.AutoGamingMode === '1' ? 'checked' : ''}><span class="sw"></span><span><b>Turn on Gaming Mode when a game starts</b><small>Only for the games below. Switching modes yourself always wins.</small></span></label></div>
     <div class="card"><h2>Your games</h2><div id="gl"></div></div>
     <div class="card"><h2>Add a running game</h2><label class="search">${I(IC.search)}<input id="q" placeholder="Search running apps"></label><div class="pick" id="pick"><p class="list-empty">Loading…</p></div></div>`;
   $('#auto').onchange = async (e) => { s.AutoGamingMode = e.target.checked ? '1' : '0'; await saveSettings(s); toast('Saved'); };
-  const paint = () => { $('#gl').innerHTML = items.length ? items.map((n, i) => `<div class="row app">${appIcon(byName(n))}<div class="grow"><b>${esc(byName(n).title || n.replace(/\.exe$/i, ''))}</b><small>${esc(n)}</small></div><button class="x" data-del="${i}" aria-label="Remove">${I(IC.x)}</button></div>`).join('') : '<p class="list-empty">No games yet. Start your game, then add it from the list below.</p>'; };
+  const paint = () => { if (here()) $('#gl').innerHTML = items.length ? items.map((n, i) => `<div class="row app">${appIcon(byName(n))}<div class="grow"><b>${esc(byName(n).title || n.replace(/\.exe$/i, ''))}</b><small>${esc(n)}</small></div><button class="x" data-del="${i}" aria-label="Remove">${I(IC.x)}</button></div>`).join('') : '<p class="list-empty">No games yet. Start your game, then add it from the list below.</p>'; };
   paint(); learn(items).then(paint); $('#gl').onclick = (e) => { const d = e.target.closest('[data-del]'); if (d) { items.splice(+d.dataset.del, 1); paint(); save(); } };
-  const all = await procs(true); paint();
+  const all = await procs(true); if (!here()) return; paint();
   const paintPick = () => { const q = $('#q').value.trim().toLowerCase(), have = new Set(items.map((x) => x.toLowerCase()));
     $('#pick').innerHTML = all.filter((p) => !have.has(p.name.toLowerCase()) && (!q || p.name.toLowerCase().includes(q) || (p.title || '').toLowerCase().includes(q))).slice(0, 80).map((p) => appRow(p, `<button class="btn small" data-add="${esc(p.name)}">${I(IC.plus)}Add</button>`)).join('') || '<p class="list-empty">No matches.</p>'; };
   paintPick(); $('#q').oninput = paintPick;
@@ -160,11 +162,11 @@ async function games() {
 // ---- Services (services.txt) ----
 const PROTECTED = new Set('RpcSs RpcEptMapper DcomLaunch LSM SamSs EventLog PlugPlay Power ProfSvc Schedule gpsvc CryptSvc Winmgmt BFE mpssvc WinDefend wscsvc SecurityHealthService Sense Audiosrv AudioEndpointBuilder Dhcp Dnscache nsi NlaSvc netprofm WlanSvc LanmanWorkstation BrokerInfrastructure CoreMessagingRegistrar StateRepository UserManager SystemEventsBroker TimeBrokerSvc Themes FontCache hidserv TabletInputService camsvc AppXSvc ClipSVC TokenBroker KeyIso VaultSvc Netlogon msiserver TrustedInstaller EasyAntiCheat EasyAntiCheat_EOS BEService vgc vgk FACEIT WdiServiceHost DispBrokerDesktopSvc DeviceAssociationService DsmSvc'.split(' ').map((x) => x.toLowerCase()));
 async function svc() {
-  const { head, items } = await readList('services.txt');
+  const here = stay(), { head, items } = await readList('services.txt'); if (!here()) return;
   $('#view').innerHTML = `<h1>Services</h1><p class="lead">Background services paused in Gaming Mode and started again in Normal Mode. Overdrive never touches core Windows, network, audio, security or anti-cheat services, even if you add them, and never changes how a service starts.</p>
     <div class="card"><h2>Paused in Gaming Mode</h2><div id="sl"><p class="list-empty">Loading…</p></div></div>
     <div class="card"><h2>Add a service</h2><label class="search">${I(IC.search)}<input id="q" placeholder="Search services by name"></label><div class="pick" id="pick"></div></div>`;
-  const all = await invoke('services'), by = Object.fromEntries(all.map((x) => [x.name.toLowerCase(), x]));
+  const all = await invoke('services'); if (!here()) return; const by = Object.fromEntries(all.map((x) => [x.name.toLowerCase(), x]));
   const save = async () => { await writeList('services.txt', head, items); await send(3); toast('Saved'); };
   const paint = () => { $('#sl').innerHTML = items.length ? items.map((n, i) => { const x = by[n.toLowerCase()]; return `<div class="row"><div class="grow"><b>${esc(x?.display || n)}</b><small class="mono">${esc(n)}</small></div>${!x ? '<span class="pill">Not installed</span>' : x.running ? '<span class="pill g">Running</span>' : '<span class="pill">Stopped</span>'}<button class="x" data-del="${i}" aria-label="Remove">${I(IC.x)}</button></div>`; }).join('') : '<p class="list-empty">No services listed.</p>'; };
   paint(); $('#sl').onclick = (e) => { const d = e.target.closest('[data-del]'); if (d) { items.splice(+d.dataset.del, 1); paint(); save(); } };
@@ -176,7 +178,7 @@ async function svc() {
 
 // ---- Zenith apps ----
 async function zen() {
-  const s = await readSettings();
+  const here = stay(), s = await readSettings(); if (!here()) return;
   // Each switch shows the logos of the Zenith apps it's about
   const L = (names) => `<span class="zlogos">${names.map((n) => `<img src="logos/${n}.png" alt="" draggable="false">`).join('')}</span>`;
   const t = (k, title, sub, logos = []) => `<label class="tog"><input type="checkbox" data-k="${k}" ${s[k] === '1' ? 'checked' : ''}><span class="sw"></span><span class="grow"><b>${title}</b><small>${sub}</small></span>${logos.length ? L(logos) : ''}</label>`;
@@ -199,7 +201,7 @@ function keyName(e) {
   return mods.length ? [...mods, k].join('+') : '';
 }
 async function set() {
-  const s = await readSettings(), on = await invoke('startup_on');
+  const here = stay(), s = await readSettings(), on = await invoke('startup_on'); if (!here()) return;
   $('#view').innerHTML = `<h1>Settings</h1><p class="lead">Changes apply straight away.</p>
     <div class="card"><h2>Shortcuts</h2>
       <div class="row"><div class="grow"><b>Switch Gaming Mode on and off</b><small>Works from anywhere, even inside a game.</small></div><button class="key" data-hk="GamingHotkey">${esc(s.GamingHotkey)}</button></div>
