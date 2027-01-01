@@ -10,7 +10,7 @@ const IC = {
   bolt: 'M13 2L4 14h7l-1 8 9-12h-7z', x: 'M7 7l10 10M17 7L7 17', plus: 'M12 5v14M5 12h14', broom: 'M14 4l6 6M12 6l6 6-7 7H5v-6z', leaf: 'M5 19c8 0 14-6 14-14C11 5 5 11 5 19zM5 19l7-7', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', info: 'M12 8h.01M11 12h1v5h1M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
 };
 const PAGES = [['home', 'Overview', 'home'], ['apps', 'Apps that stay', 'apps'], ['games', 'Games', 'game'], ['svc', 'Services', 'svc'], ['zen', 'Zenith apps', 'zen'], ['set', 'Settings', 'cog']];
-let page = 'home', status = {}, alive = false;
+let page = 'home', status = {}, alive = false, APPV = ''; // this window's own version, for when the tray app hasn't said its
 const toast = (t) => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 2400); };
 const send = async (n) => { const ok = await invoke('send', { cmd: n }); if (!ok) toast('ZenithOverdrive isn\'t running. Start it from Overview.'); return ok; };
 
@@ -35,7 +35,7 @@ async function saveSettings(s) {
 
 // ---- shell ----
 function nav() {
-  $('#nav').innerHTML = PAGES.map(([k, l, ic]) => `<button class="${k === page ? 'on' : ''}" data-page="${k}">${I(IC[ic])}${l}</button>`).join('') + `<span class="grow"></span><span class="ver">ZenithOverdrive ${esc(status.version || '1.2.0')}</span>`;
+  $('#nav').innerHTML = PAGES.map(([k, l, ic]) => `<button class="${k === page ? 'on' : ''}" data-page="${k}">${I(IC[ic])}${l}</button>`).join('') + `<span class="grow"></span><span class="ver">ZenithOverdrive ${esc(status.version || APPV)}</span>`;
 }
 async function go(p) { if (p !== page) PREVIEW = ''; page = p; nav(); $('#view').scrollTop = 0; await VIEWS[p](); }
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-page]'); if (b) go(b.dataset.page); });
@@ -209,7 +209,7 @@ async function set() {
     <div class="card"><h2>Look</h2>
       <div class="row"><div class="grow"><b>Effects</b><small>Light drops the glass blur and slows the background, for slower graphics. Auto switches by itself if this window runs slowly.</small></div><span class="seg" id="fxseg">${[['auto', 'Auto'], ['full', 'Full'], ['light', 'Light']].map(([k, l]) => `<button class="${fxMode() === k ? 'on' : ''}" data-fx="${k}">${l}</button>`).join('')}</span></div>
       <div class="row"><div class="grow"><b>Crash reports</b><small>If something breaks, send an anonymous report (the error, the version and your specs; never your files) so it gets fixed.</small></div><span class="seg">${[['ask', 'Ask'], ['always', 'Always send'], ['never', 'Never']].map(([k, l]) => `<button class="${repMode() === k ? 'on' : ''}" data-rep="${k}">${l}</button>`).join('')}</span></div></div>
-    <div class="card"><h2>About</h2><div class="row"><div class="grow"><b>ZenithOverdrive ${esc(status.version || '1.2.0')}</b><small>The tray app uses about 1 MB of RAM. This window uses none once it's closed.</small></div></div></div>`;
+    <div class="card"><h2>About</h2><div class="row"><div class="grow"><b>ZenithOverdrive ${esc(status.version || APPV)}</b><small>The tray app uses about 1 MB of RAM. This window uses none once it's closed.</small></div></div></div>`;
   $$('[data-hk]').forEach((b) => (b.onclick = () => {
     $$('.key.rec').forEach((x) => x.classList.remove('rec')); b.classList.add('rec'); b.textContent = 'Press keys…';
     const h = async (e) => { e.preventDefault(); if (e.key === 'Escape') { b.textContent = s[b.dataset.hk]; b.classList.remove('rec'); removeEventListener('keydown', h, true); return; }
@@ -225,7 +225,7 @@ document.addEventListener('click', (e) => {
 });
 
 const VIEWS = { home, apps, games, svc, zen, set };
-refreshStatus().then(() => go('home')); procs();
+T.app.getVersion().then((v) => { APPV = v; }).catch(() => {}).then(refreshStatus).then(() => go('home')); procs();
 
 // ---- Smoothness guard: lighter effects if this window can't hold 40 frames a second, with why and a switch back ----
 function fxMode() { try { return localStorage.getItem('od-fx') || 'auto'; } catch { return 'auto'; } }

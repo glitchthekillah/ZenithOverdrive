@@ -28,7 +28,7 @@
 #define ID_UIHOT    10
 #define TIMER_AUTO  2
 #define AUTO_MS     3000
-#define OD_VERSION  L"1.2.0"
+#define OD_VERSION  L"1.2.4"                                // the only place; release.ps1 checks it against the release
 #define TIMER_SCAN  1
 #define SCAN_MS     1000
 #define MAXP        4096
@@ -187,8 +187,8 @@ static void jstr(char **o, const WCHAR *w) {
 }
 static void writeStatus(void) {
     static char b[16384]; char *o = b;
-    o += wsprintfA(o, "{\"version\":\"1.2.0\",\"gaming\":%d,\"auto\":%d,\"since\":%lu,\"closed\":%lu,\"freedMB\":%lu,\"recent\":[",
-        gaming, autoOn, since, killed, (DWORD)(freedBytes >> 20));
+    o += wsprintfA(o, "{\"version\":\"%ls\",\"gaming\":%d,\"auto\":%d,\"since\":%lu,\"closed\":%lu,\"freedMB\":%lu,\"recent\":[",
+        OD_VERSION, gaming, autoOn, since, killed, (DWORD)(freedBytes >> 20));
     for (int i = 0; i < ngone; i++) { Gone *g = &gone[(gonePos - 1 - i + 32) % 32]; if (i) *o++ = ',';
         o += wsprintfA(o, "{\"name\":"); jstr(&o, g->name); o += wsprintfA(o, ",\"mb\":%lu,\"t\":%lu}", g->mb, g->t); }
     o += wsprintfA(o, "],\"stopped\":[");
