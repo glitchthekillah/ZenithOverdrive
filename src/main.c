@@ -452,7 +452,7 @@ static void scan(BOOL initial) {
             if (isZenith(cur[i].name) && !toldZenith && S.notify) {
                 toldZenith = TRUE; nid.uFlags |= NIF_INFO; nid.dwInfoFlags = NIIF_INFO;
                 lstrcpyW(nid.szInfoTitle, L"Zenith apps closed for gaming");
-                lstrcpyW(nid.szInfo, L"Zenith apps you weren't using were closed. The Tracker and ZenithClipper keep running. Change this in ZenithOverdrive (Ctrl+Alt+O) > Zenith apps.");
+                lstrcpyW(nid.szInfo, L"Zenith apps you weren't using were closed. Choose which ones stay open in ZenithOverdrive, under Zenith apps.");
                 Shell_NotifyIconW(NIM_MODIFY, &nid); nid.uFlags &= ~NIF_INFO;
             }
         }
@@ -625,11 +625,18 @@ static void autoCheck(void) {
     else if (found) autoIdle = 0;
 }
 
+// The menu shows the shortcuts as they are set, not as they came
+static WCHAR *keyText(WCHAR *t, const WCHAR *what, UINT m, UINT k) {
+    WCHAR c[8]; if (k >= VK_F1 && k <= VK_F24) wsprintfW(c, L"F%u", k - VK_F1 + 1); else { c[0] = (WCHAR)k; c[1] = 0; }
+    wsprintfW(t, L"%s%s%s%s%s%s", what, m & MOD_CONTROL ? L"Ctrl+" : L"", m & MOD_ALT ? L"Alt+" : L"", m & MOD_SHIFT ? L"Shift+" : L"", m & MOD_WIN ? L"Win+" : L"", c);
+    return t;
+}
+
 static void menu(void) {
-    HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING | MF_DEFAULT, ID_UI, L"Open ZenithOverdrive\tCtrl+Alt+O");
+    HMENU m = CreatePopupMenu(); WCHAR t[96];
+    AppendMenuW(m, MF_STRING | MF_DEFAULT, ID_UI, keyText(t, L"Open ZenithOverdrive\t", S.uMod, S.uKey));
     AppendMenuW(m, MF_SEPARATOR, 0, 0);
-    AppendMenuW(m, MF_STRING | (gaming ? MF_CHECKED : 0), ID_GAMING, L"Gaming Mode\tCtrl+Alt+G");
+    AppendMenuW(m, MF_STRING | (gaming ? MF_CHECKED : 0), ID_GAMING, keyText(t, L"Gaming Mode\t", S.gMod, S.gKey));
     AppendMenuW(m, MF_STRING | (!gaming ? MF_CHECKED : 0), ID_NORMAL, L"Normal Mode");
     AppendMenuW(m, MF_SEPARATOR, 0, 0);
     AppendMenuW(m, MF_STRING, ID_CLOSEALL, L"Close All (clean desktop)");

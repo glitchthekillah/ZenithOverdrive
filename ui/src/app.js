@@ -59,10 +59,11 @@ function ignite() { document.body.classList.remove('ignite'); void document.body
 const SVC_NAME = { Spooler: 'Print Spooler', WMPNetworkSvc: 'Media Player sharing', wuauserv: 'Windows Update', UsoSvc: 'Update Orchestrator', BITS: 'Background downloads (BITS)', DoSvc: 'Delivery Optimization', edgeupdate: 'Edge updater', edgeupdatem: 'Edge updater (2)', MicrosoftEdgeElevationService: 'Edge elevation', GoogleChromeElevationService: 'Chrome elevation', ClickToRunSvc: 'Office Click-to-Run', 'OneDrive Updater Service': 'OneDrive updater', SysMain: 'SysMain (Superfetch)', WSearch: 'Windows Search', DiagTrack: 'Telemetry', MapsBroker: 'Offline maps', Fax: 'Fax', XblAuthManager: 'Xbox Live auth', XblGameSave: 'Xbox game saves' };
 function svcPreview(lines) {
   const items = lines.map((l) => { const i = l.lastIndexOf(':'); return { id: l.slice(0, i).trim(), st: l.slice(i + 1).trim() }; });
-  const stop = items.filter((x) => /would stop/i.test(x.st)), idle = items.filter((x) => !/would stop/i.test(x.st));
-  const row = (x, on) => `<div class="row svc"><div class="grow"><b>${esc(SVC_NAME[x.id] || x.id)}</b><small>${esc(x.id)}</small></div><span class="pill${on ? ' on' : ''}">${on ? 'Would pause' : 'Not running'}</span></div>`;
+  // one that something else running needs is left alone: it stays on, so it isn't "already off"
+  const stop = items.filter((x) => /would stop/i.test(x.st)), stay = items.filter((x) => /^skip/i.test(x.st)), idle = items.filter((x) => !stop.includes(x) && !stay.includes(x));
+  const row = (x, on) => `<div class="row svc"><div class="grow"><b>${esc(SVC_NAME[x.id] || x.id)}</b><small>${esc(x.id)}</small></div><span class="pill${on ? ' on' : ''}">${on ? 'Would pause' : stay.includes(x) ? 'Stays on, in use' : 'Not running'}</span></div>`;
   if (!items.length) return '<p class="list-empty">None listed.</p>';
-  return stop.map((x) => row(x, true)).join('') + (idle.length ? `<details class="idle"><summary>${idle.length} more already off</summary>${idle.map((x) => row(x, false)).join('')}</details>` : '');
+  return stop.map((x) => row(x, true)).join('') + stay.map((x) => row(x, false)).join('') + (idle.length ? `<details class="idle"><summary>${idle.length} more already off</summary>${idle.map((x) => row(x, false)).join('')}</details>` : '');
 }
 let PREVIEW = '';   // kept across the 4-second refresh so the preview stays put
 async function home() {
@@ -77,21 +78,21 @@ async function home() {
       <div class="state">${g ? 'Gaming Mode' : 'Normal Mode'}${g && status.auto ? '<span class="badge">' + I(IC.bolt) + 'Auto</span>' : ''}</div>
       <p>${g ? `Everything you don't need is closed and kept closed. On for ${dur(Date.now() / 1000 - status.since)}.` : `Hands off. Press ${esc(s.GamingHotkey)} or the button to strip your PC down for a game.`}</p>
       <div class="acts"><button class="btn go" id="toggle">${I(IC.bolt)}${g ? 'Back to Normal Mode' : 'Start Gaming Mode'}</button><button class="btn" id="closeall">${I(IC.broom)}Close All</button><button class="btn" id="trim">${I(IC.leaf)}Trim RAM now</button><button class="btn" id="preview">${I(IC.eye)}Preview Gaming Mode</button></div></div></div>
-    <div class="stats"><div class="stat"><b>${closed.toLocaleString()}</b><span>Apps closed</span></div><div class="stat"><b>${freed >= 1024 ? (freed / 1024).toFixed(1) + ' GB' : freed + ' MB'}</b><span>RAM freed</span></div><div class="stat"><b>${stopped}</b><span>Services paused</span></div><div class="stat"><b>${g ? dur(Date.now() / 1000 - status.since) : '–'}</b><span>In Gaming Mode</span></div></div>
+    <div class="stats"><div class="stat"><b>${closed.toLocaleString()}</b><span>Apps closed</span></div><div class="stat"><b>${freed >= 1024 ? (freed / 1024).toFixed(1) + ' GB' : freed + ' MB'}</b><span>RAM freed</span></div><div class="stat"><b>${stopped}</b><span>Services paused</span></div><div class="stat"><b>${g ? dur(Date.now() / 1000 - status.since) : 'Off'}</b><span>${g ? 'In Gaming Mode' : 'Gaming Mode'}</span></div></div>
     <div class="cols"><div class="card"><h2>Closed this session</h2>${(status.recent || []).length ? status.recent.map((r) => `<div class="row app">${appIcon(byName(r.name))}<div class="grow"><b>${esc(byName(r.name).title || r.name.replace(/\.exe$/i, ''))}</b><small>${esc(r.name)} · ${ago(r.t)}</small></div><span class="pill">${r.mb} MB</span></div>`).join('') : '<p class="list-empty">Nothing yet.</p>'}</div>
       <div class="card"><h2>Services paused</h2>${stopped ? status.stopped.map((n) => `<div class="row"><div class="grow"><b>${esc(n)}</b></div><span class="pill g">Paused</span></div>`).join('') : '<p class="list-empty">None right now. They\'re paused in Gaming Mode and come back in Normal Mode.</p>'}</div></div>
     <div id="prev"></div>`;
   wireOffline();
   $('#toggle').onclick = async () => { if (!(await send(g ? 2 : 1))) return; if (!g) ignite(); toast(g ? 'Normal Mode' : 'Gaming Mode on'); setTimeout(home, 900); };
   $('#closeall').onclick = async () => { if (!confirm('Close every app and go back to a clean desktop? Unsaved work in other apps will be lost.')) return; if (await send(4)) toast('Closing everything…'); };
-  $('#trim').onclick = async () => { if (await send(5)) toast('Trimmed the RAM of apps marked Trim RAM'); };
+  $('#trim').onclick = async () => { if (!(await readList('whitelist.txt')).items.some((x) => /^\+?~/.test(x))) return toast('No app is set to Keep + trim RAM. Pick one under Apps that stay.'); if (await send(5)) toast('Trimmed the RAM of apps set to Keep + trim RAM'); };
   $('#preview').onclick = async () => {
     if (!(await send(6))) return; await new Promise((r) => setTimeout(r, 900));
     const log = await invoke('read', { name: 'dry-run.log' }), kill = [], prot = [], svc = [];
     for (const l of lines(log)) { if (l.startsWith('WOULD KILL')) kill.push(l.slice(10).trim()); else if (l.startsWith('SERVICE')) svc.push(l.slice(7).trim()); }
     const nm = (l) => esc(l.split('  ')[0]);
     const apps = [...new Set(kill.map((l) => l.split(' (pid')[0].trim()))]; await learn(apps);
-    PREVIEW = `<div class="card"><h2>If you started Gaming Mode now <button class="x" id="prevx" aria-label="Close preview" style="float:right">${I(IC.x)}</button></h2><p class="lead">Nothing was closed. This is only a preview.</p><div class="cols"><div><b>${apps.length} apps would close</b>${apps.map((n) => `<div class="row app">${appIcon(byName(n))}<div class="grow"><b>${esc(byName(n).title || n.replace(/\.exe$/i, ''))}</b><small>${esc(n)}</small></div></div>`).join('') || '<p class="list-empty">None.</p>'}</div><div><b>Services</b>${svcPreview(svc)}</div></div></div>`;
+    PREVIEW = `<div class="card"><h2>If you started Gaming Mode now <button class="x" id="prevx" aria-label="Close preview" style="float:right">${I(IC.x)}</button></h2><p class="lead">Nothing was closed. This is only a preview.</p><div class="cols"><div><b>${apps.length} ${apps.length === 1 ? 'app' : 'apps'} would close</b>${apps.map((n) => `<div class="row app">${appIcon(byName(n))}<div class="grow"><b>${esc(byName(n).title || n.replace(/\.exe$/i, ''))}</b><small>${esc(n)}</small></div></div>`).join('') || '<p class="list-empty">None.</p>'}</div><div><b>Services</b>${svcPreview(svc)}</div></div></div>`;
     $('#prev').innerHTML = PREVIEW; $('#prevx').onclick = () => { PREVIEW = ''; $('#prev').innerHTML = ''; };
     $('#prev').scrollIntoView({ behavior: 'smooth' });
   };
@@ -181,11 +182,11 @@ async function zen() {
   const L = (names) => `<span class="zlogos">${names.map((n) => `<img src="logos/${n}.png" alt="" draggable="false">`).join('')}</span>`;
   const t = (k, title, sub, logos = []) => `<label class="tog"><input type="checkbox" data-k="${k}" ${s[k] === '1' ? 'checked' : ''}><span class="sw"></span><span class="grow"><b>${title}</b><small>${sub}</small></span>${logos.length ? L(logos) : ''}</label>`;
   $('#view').innerHTML = `<h1>Zenith apps</h1><p class="lead">How Gaming Mode treats your other Zenith apps. To install, update or launch them, use Zenith Hub.</p>
-    <div class="zfamily">${[['zenith', 'Zenith'], ['clipper', 'ZenithClipper'], ['tracker', 'Zenith Tracker'], ['tales', 'Zenith Tales'], ['hub', 'Zenith Hub']].map(([n, name]) => `<figure><img src="logos/${n}.png" alt="" draggable="false"><figcaption>${name}</figcaption></figure>`).join('')}</div>
+    <div class="zfamily">${[['zenith', 'Zenith'], ['clipper', 'ZenithClipper'], ['tracker', 'Zenith Tracker'], ['hub', 'Zenith Hub']].map(([n, name]) => `<figure><img src="logos/${n}.png" alt="" draggable="false"><figcaption>${name}</figcaption></figure>`).join('')}</div>
     <div class="note">${I(IC.info)}<span>By default the Zenith Tracker and ZenithClipper keep running, so your plays are logged and you can still clip. Other Zenith apps close until you're done gaming.</span></div>
     <div class="card">${t('KeepTracker', 'Keep the Zenith Tracker running', 'Songs you play while gaming still land on your Libra profile.', ['tracker'])}
       ${t('KeepClipper', 'Keep ZenithClipper running', 'So you can save clips of your game.', ['clipper'])}
-      ${t('CloseOtherZenithApps', 'Close other Zenith apps', 'Zenith, Zenith Tales and the rest close in Gaming Mode, like any app you didn\'t open. Turn this off to keep them all.', ['zenith', 'tales', 'hub'])}
+      ${t('CloseOtherZenithApps', 'Close other Zenith apps', 'Zenith, Zenith Hub and the rest close in Gaming Mode, like any app you didn\'t open. Turn this off to keep them all.', ['zenith', 'hub'])}
       ${t('QuietZenithApps', 'Ask Zenith apps to go quiet', 'Zenith apps that stay open pause heavy background work (library scans, downloads, image caching) until Gaming Mode ends.')}
       ${t('Notifications', 'Tell me when Zenith apps are closed', 'A small notification the first time it happens in a session.')}</div>`;
   $$('[data-k]').forEach((c) => (c.onchange = async () => { s[c.dataset.k] = c.checked ? '1' : '0'; await saveSettings(s); toast('Saved'); }));
