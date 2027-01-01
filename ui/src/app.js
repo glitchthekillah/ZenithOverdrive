@@ -39,7 +39,7 @@ function nav() {
 }
 let turn = 0;   // goes up with every page change, so an answer that comes late is dropped instead of drawn over the page you're on
 const stay = () => { const n = turn; return () => n === turn; };
-async function go(p) { if (p !== page) PREVIEW = ''; turn++; page = p; nav(); $('#view').scrollTop = 0; await VIEWS[p](); }
+async function go(p) { if (p !== page) PREVIEW = ''; turn++; stopRec?.(); page = p; nav(); $('#view').scrollTop = 0; await VIEWS[p](); }
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-page]'); if (b) go(b.dataset.page); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.querySelector('.key.rec')) win.close(); });
 $('#wclose').onclick = () => win.close(); $('#wmin').onclick = () => win.minimize();
@@ -200,6 +200,7 @@ function keyName(e) {
   const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Win'].filter(Boolean);
   return mods.length ? [...mods, k].join('+') : '';
 }
+let stopRec = null;   // the shortcut waiting for keys, if one is
 async function set() {
   const here = stay(), s = await readSettings(), on = await invoke('startup_on'); if (!here()) return;
   $('#view').innerHTML = `<h1>Settings</h1><p class="lead">Changes apply straight away.</p>
@@ -213,9 +214,10 @@ async function set() {
       <div class="row"><div class="grow"><b>Crash reports</b><small>If something breaks, send an anonymous report (the error, the version and your specs; never your files) so it gets fixed.</small></div><span class="seg">${[['ask', 'Ask'], ['always', 'Always send'], ['never', 'Never']].map(([k, l]) => `<button class="${repMode() === k ? 'on' : ''}" data-rep="${k}">${l}</button>`).join('')}</span></div></div>
     <div class="card"><h2>About</h2><div class="row"><div class="grow"><b>ZenithOverdrive ${esc(status.version || '1.2.0')}</b><small>The tray app uses about 1 MB of RAM. This window uses none once it's closed.</small></div></div></div>`;
   $$('[data-hk]').forEach((b) => (b.onclick = () => {
-    $$('.key.rec').forEach((x) => x.classList.remove('rec')); b.classList.add('rec'); b.textContent = 'Press keys…';
-    const h = async (e) => { e.preventDefault(); if (e.key === 'Escape') { b.textContent = s[b.dataset.hk]; b.classList.remove('rec'); removeEventListener('keydown', h, true); return; }
-      const n = keyName(e); if (!n) return; s[b.dataset.hk] = n; b.textContent = n; b.classList.remove('rec'); removeEventListener('keydown', h, true); await saveSettings(s); toast(`Shortcut set to ${n}`); };
+    stopRec?.(); b.classList.add('rec'); b.textContent = 'Press keys…';
+    const h = async (e) => { e.preventDefault(); e.stopPropagation(); if (e.key === 'Escape') return stopRec();
+      const n = keyName(e); if (!n) return; s[b.dataset.hk] = n; stopRec(); await saveSettings(s); toast(`Shortcut set to ${n}`); };
+    stopRec = () => { b.textContent = s[b.dataset.hk]; b.classList.remove('rec'); removeEventListener('keydown', h, true); stopRec = null; };
     addEventListener('keydown', h, true);
   }));
   $('#startup').onchange = async (e) => { if (await send(7)) { setTimeout(async () => { e.target.checked = await invoke('startup_on'); }, 1500); toast(e.target.checked ? 'Starts with Windows' : 'Won\'t start with Windows'); } else e.target.checked = !e.target.checked; };
