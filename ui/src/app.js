@@ -74,6 +74,7 @@ async function home() {
   if (wasGaming === false && g) setTimeout(ignite, 50); wasGaming = !!g;
   const closed = status.closed || 0, freed = status.freedMB || 0, stopped = (status.stopped || []).length;
   const s = await readSettings(); if (!here()) return;
+  const at = $('#view').contains(document.activeElement) ? document.activeElement.id : '', open = $('#prev details')?.open;   // put back after the redraw
   $('#view').innerHTML = `${offline()}
     <div class="card hero"><div class="big-orb"><img class="off" src="logo-normal.svg" alt=""><img class="on" src="logo.svg" alt=""><i class="ring"></i><i class="ring r2"></i><i class="ring r3"></i><svg class="bolt" viewBox="0 0 256 256"><path d="M140 70 L100 136 H126 L114 188 L158 116 H131 Z"/></svg></div><div class="txt">
       <div class="state">${g ? 'Gaming Mode' : 'Normal Mode'}${g && status.auto ? '<span class="badge">' + I(IC.bolt) + 'Auto</span>' : ''}</div>
@@ -98,6 +99,8 @@ async function home() {
     $('#prev').scrollIntoView({ behavior: 'smooth' });
   };
   if (PREVIEW && $('#prev')) { $('#prev').innerHTML = PREVIEW; $('#prevx').onclick = () => { PREVIEW = ''; $('#prev').innerHTML = ''; }; }
+  if (open && $('#prev details')) $('#prev details').open = true;
+  if (at) $('#' + at)?.focus({ preventScroll: true });
   $('#view').scrollTop = keepY;
   clearTimeout(home.t); home.t = setTimeout(() => page === 'home' && home(), 4000);
 }
