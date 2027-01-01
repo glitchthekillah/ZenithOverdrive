@@ -28,7 +28,7 @@
 #define ID_UIHOT    10
 #define TIMER_AUTO  2
 #define AUTO_MS     3000
-#define OD_VERSION  L"1.2.4"                                // the only place; release.ps1 checks it against the release
+#define OD_VERSION  L"1.2.5"                                // the only place; release.ps1 checks it against the release
 #define TIMER_SCAN  1
 #define SCAN_MS     1000
 #define MAXP        4096
