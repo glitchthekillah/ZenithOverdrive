@@ -38,7 +38,7 @@ Green orb = Gaming Mode. Grey orb = Normal Mode.
 
 ### Extras
 
-- "Start with Windows" in the tray menu registers an admin logon task.
+- "Start with Windows" in the tray menu registers an admin logon task. It starts a copy in Program Files, so nothing else on your PC can swap the file that gets admin rights. After an update, open ZenithOverdrive once and that copy is renewed.
 - `ZenithOverdrive.exe --close-all` runs Close All (handy as a desktop shortcut). Add `--yes` to skip the confirmation.
 
 ## Safety

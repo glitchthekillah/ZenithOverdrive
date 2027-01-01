@@ -5,6 +5,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <tlhelp32.h>
 #include <winsvc.h>
 #include <wchar.h>
@@ -50,6 +51,7 @@ static HWND hwnd;
 static BOOL gaming, ignoreWL, noConfirm;
 static DWORD mySession, myPid, killed;
 static HICON icoGame, icoNormal;
+static WCHAR pf[MAX_PATH], pf86[MAX_PATH], pfExe[MAX_PATH];  // both Program Files\, and the copy in there that Windows starts at sign-in
 static WCHAR dir[MAX_PATH], setCfg[MAX_PATH], gameCfg[MAX_PATH], statusPath[MAX_PATH];
 static HANDLE hQuiet;                                       // Local\ZenithGamingMode: set while gaming, so Zenith apps go quiet
 static BOOL autoOn, toldZenith; static DWORD since, autoIdle;
@@ -156,11 +158,28 @@ static void loadGames(void) {
     for (char *p = buf; *p && ngames < MAXW;) {
         char *e = p; while (*e && *e != '\r' && *e != '\n') e++;
         char c = *e; *e = 0; while (*p == ' ') p++;
-        if (*p && *p != ';') MultiByteToWideChar(CP_UTF8, 0, p, -1, games[ngames++], 64);
+        if (*p && *p != ';') { MultiByteToWideChar(CP_UTF8, 0, p, -1, games[ngames], 64); games[ngames++][63] = 0; }
         p = c ? e + 1 : e;
     }
 }
 static WCHAR stopped[MAXW][64]; static int nstopped;
+static BOOL under(const WCHAR *p, const WCHAR *folder) {
+    int n = lstrlenW(folder); return n && lstrlenW(p) >= n && CompareStringOrdinal(p, n, folder, n, TRUE) == CSTR_EQUAL;
+}
+static BOOL guarded(const WCHAR *p) { return under(p, pf) || under(p, pf86); }   // only an admin can change what's in there
+// Opens a file this app writes. It runs as admin in a folder anybody can change, so a link put there could lead the
+// writing to a file that belongs to Windows: what opened has to be a plain file of its own, with the name asked for
+static HANDLE openOut(const WCHAR *path) {
+    HANDLE f = CreateFileW(path, GENERIC_WRITE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ, 0, OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, 0);
+    if (f == INVALID_HANDLE_VALUE) return f;
+    static WCHAR real[1024]; BY_HANDLE_FILE_INFORMATION i; const WCHAR *name = path, *got = real;
+    DWORD n = GetFinalPathNameByHandleW(f, real, 1024, 0);
+    for (const WCHAR *p = path; *p; p++) if (*p == L'\\') name = p + 1;
+    if (n && n < 1024) for (const WCHAR *p = real; *p; p++) if (*p == L'\\') got = p + 1;
+    if (!n || n >= 1024 || lstrcmpiW(name, got) || !GetFileInformationByHandle(f, &i) || i.nNumberOfLinks > 1 ||
+        (i.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) || !SetEndOfFile(f)) { CloseHandle(f); return INVALID_HANDLE_VALUE; }
+    return f;
+}
 // status.json: what the ZenithOverdrive app shows (mode, what was closed, RAM freed, services stopped)
 static void jstr(char **o, const WCHAR *w) {
     char u[256]; WideCharToMultiByte(CP_UTF8, 0, w, -1, u, sizeof u, 0, 0); *(*o)++ = '"';
@@ -175,7 +194,7 @@ static void writeStatus(void) {
     o += wsprintfA(o, "],\"stopped\":[");
     for (int i = 0; i < nstopped; i++) { if (i) *o++ = ','; jstr(&o, stopped[i]); }
     o += wsprintfA(o, "]}");
-    HANDLE f = CreateFileW(statusPath, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
+    HANDLE f = openOut(statusPath);
     DWORD w; if (f != INVALID_HANDLE_VALUE) { WriteFile(f, b, (DWORD)(o - b), &w, 0); CloseHandle(f); }
 }
 
@@ -209,7 +228,7 @@ static void loadConfig(void) {
         if (*p && *p != ';') {
             wlTrim[nwl] = wlLaunch[nwl] = 0;                 // ~name = trim RAM, +name = trust everything it launches
             for (;; p++) { if (*p == '~') wlTrim[nwl] = 1; else if (*p == '+') wlLaunch[nwl] = 1; else break; }
-            MultiByteToWideChar(CP_UTF8, 0, p, -1, wl[nwl++], 64);
+            MultiByteToWideChar(CP_UTF8, 0, p, -1, wl[nwl], 64); wl[nwl++][63] = 0;
         }
         p = c ? e + 1 : e;
     }
@@ -331,7 +350,7 @@ static void loadServices(void) {
         while (*p == ' ' || *p == '\t') p++;
         char *t = e; while (t > p && (t[-1] == ' ' || t[-1] == '\t')) *--t = 0;
         if (*p && *p != ';') {
-            MultiByteToWideChar(CP_UTF8, 0, p, -1, svcs[nsvcs], 64);
+            MultiByteToWideChar(CP_UTF8, 0, p, -1, svcs[nsvcs], 64); svcs[nsvcs][63] = 0;
             if (!inList(SVC_NEVER, svcs[nsvcs])) nsvcs++;
         }
         p = c ? e + 1 : e;
@@ -510,7 +529,9 @@ static void setMode(BOOL g) {
 }
 
 static DWORD runHidden(const WCHAR *args) {
-    WCHAR cmd[1024]; wsprintfW(cmd, L"schtasks.exe %s", args);
+    WCHAR sys[MAX_PATH], cmd[1024];                         // by its full path: a schtasks.exe next to this one is not Windows' own
+    if (!GetSystemDirectoryW(sys, MAX_PATH)) return 1;
+    wsprintfW(cmd, L"\"%s\\schtasks.exe\" %s", sys, args);
     STARTUPINFOW si = { sizeof si }; si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
     PROCESS_INFORMATION pi; DWORD code = 1;
     if (CreateProcessW(0, cmd, 0, 0, FALSE, CREATE_NO_WINDOW, 0, 0, &si, &pi)) {
@@ -521,19 +542,71 @@ static DWORD runHidden(const WCHAR *args) {
 }
 // Admin apps can't use the Run key (UAC blocks them), so use a logon task.
 static BOOL startupOn(void) { return runHidden(L"/query /tn ZenithOverdrive") == 0; }
+// A copy keeps the size and the time of the original (some USB drives only know the time to two seconds)
+static BOOL sameFile(const WCHAR *a, const WCHAR *b) {
+    WIN32_FILE_ATTRIBUTE_DATA x, y;
+    if (!GetFileAttributesExW(a, GetFileExInfoStandard, &x) || !GetFileAttributesExW(b, GetFileExInfoStandard, &y)) return FALSE;
+    LONGLONG d = ((LONGLONG)x.ftLastWriteTime.dwHighDateTime << 32 | x.ftLastWriteTime.dwLowDateTime) - ((LONGLONG)y.ftLastWriteTime.dwHighDateTime << 32 | y.ftLastWriteTime.dwLowDateTime);
+    return x.nFileSizeLow == y.nFileSizeLow && d > -20000000 && d < 20000000;
+}
+// That task starts this program as admin without asking, so the file it starts has to be one only an admin can change.
+// Anything running on the PC could swap the exe in Downloads or AppData and be admin at the next sign-in. So a copy goes
+// into Program Files for Windows to start; settings and the window stay in the folder you keep them in (Home).
+static BOOL startAtLogon(void) {
+    const WCHAR *at = exe; WCHAR a[MAX_PATH + 128];
+    if (!*pf) return FALSE;
+    if (!guarded(exe)) {
+        WCHAR d[MAX_PATH], old[MAX_PATH]; HKEY k;
+        lstrcpyW(d, pfExe); *wcsrchr(d, L'\\') = 0; CreateDirectoryW(d, 0);
+        wsprintfW(old, L"%s.old", pfExe); DeleteFileW(old); MoveFileW(pfExe, old);   // the running one can be renamed, not replaced
+        if (!CopyFileW(exe, pfExe, FALSE)) { MoveFileW(old, pfExe); return FALSE; }
+        DeleteFileW(old);
+        if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"Software\\ZenithOverdrive", 0, 0, 0, KEY_WRITE, 0, &k, 0)) return FALSE;
+        LSTATUS bad = RegSetValueExW(k, L"Home", 0, REG_SZ, (BYTE*)dir, (lstrlenW(dir) + 1) * sizeof(WCHAR)); RegCloseKey(k);
+        if (bad) return FALSE;
+        at = pfExe;
+    }
+    wsprintfW(a, L"/create /tn ZenithOverdrive /tr \"\\\"%s\\\"\" /sc onlogon /rl highest /f", at);
+    return runHidden(a) == 0;
+}
 static void toggleStartup(void) {
-    if (startupOn()) { runHidden(L"/delete /tn ZenithOverdrive /f"); return; }
-    WCHAR a[MAX_PATH + 128];
-    wsprintfW(a, L"/create /tn ZenithOverdrive /tr \"\\\"%s\\\"\" /sc onlogon /rl highest /f", exe);
-    runHidden(a);
+    if (!startupOn()) { startAtLogon(); return; }
+    runHidden(L"/delete /tn ZenithOverdrive /f");
+    if (lstrcmpiW(exe, pfExe)) DeleteFileW(pfExe);
+}
+
+// What this app opens for you runs as you, not as admin: the window's exe sits in a folder anybody can change.
+// Kept in Program Files it's safe as it is, and there it needs the rights to save its settings.
+static void openAs(const WCHAR *app, const WCHAR *file) {
+    WCHAR cmd[2 * MAX_PATH + 8], q[MAX_PATH + 4] = L"";
+    if (file) wsprintfW(q, L"\"%s\"", file);
+    if (guarded(dir)) { ShellExecuteW(0, L"open", app, *q ? q : 0, dir, SW_SHOWNORMAL); return; }
+    wsprintfW(cmd, L"\"%s\" %s", app, q);
+    BOOL ok = FALSE; DWORD pid = 0; HANDLE p = 0, t = 0, mine = 0;
+    GetWindowThreadProcessId(GetShellWindow(), &pid);       // the desktop's own rights
+    if (pid) p = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid);
+    if (p && OpenProcessToken(p, TOKEN_DUPLICATE, &t) && DuplicateTokenEx(t, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY |
+            TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID, 0, SecurityImpersonation, TokenPrimary, &mine)) {
+        STARTUPINFOW si = { sizeof si }; PROCESS_INFORMATION pi;
+        ok = CreateProcessWithTokenW(mine, 0, app, cmd, 0, 0, dir, &si, &pi);
+        if (ok) { AllowSetForegroundWindow(pi.dwProcessId); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); }
+    }
+    if (mine) CloseHandle(mine);
+    if (t) CloseHandle(t);
+    if (p) CloseHandle(p);
+    if (!ok) {                                              // Explorer starts what it's handed with its own rights
+        WCHAR ex[MAX_PATH]; wsprintfW(ex, L"%sexplorer.exe", winDir); wsprintfW(cmd, L"\"%s\"", file ? file : app);
+        ShellExecuteW(0, L"open", ex, cmd, dir, SW_SHOWNORMAL);
+    }
 }
 
 // The ZenithOverdrive app: only runs while it's open, so it costs nothing the rest of the time
 static void openUI(void) {
     WCHAR ui[MAX_PATH]; wsprintfW(ui, L"%sZenithOverdrive-UI.exe", dir);
     if (GetFileAttributesW(ui) == INVALID_FILE_ATTRIBUTES) { MessageBoxW(0, L"ZenithOverdrive-UI.exe isn't next to ZenithOverdrive.exe. Download both from the latest release.", L"ZenithOverdrive", MB_ICONINFORMATION | MB_TOPMOST); return; }
-    ShellExecuteW(0, L"open", ui, 0, dir, SW_SHOWNORMAL);
+    openAs(ui, 0);
 }
+static void openNotes(const WCHAR *file) { WCHAR n[MAX_PATH]; wsprintfW(n, L"%snotepad.exe", winDir); openAs(n, file); }
 static void registerKeys(void) {
     UnregisterHotKey(hwnd, ID_HOTKEY); UnregisterHotKey(hwnd, ID_UIHOT);
     RegisterHotKey(hwnd, ID_HOTKEY, S.gMod | MOD_NOREPEAT, S.gKey);
@@ -590,7 +663,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         case 5: loadConfig(); trimApps(); break;
         case 7: toggleStartup(); break;
         case 6: { WCHAR lp[MAX_PATH]; wsprintfW(lp, L"%sdry-run.log", dir);
-            dryLog = CreateFileW(lp, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
+            if ((dryLog = openOut(lp)) == INVALID_HANDLE_VALUE) { dryLog = 0; break; }   // without a log it would act for real
             BOOL g = gaming; DWORD k = killed; int nk = nknown, nr = nroots;
             loadConfig(); loadServices(); stopServices(); nknown = 0; nroots = 0; scan(TRUE);
             CloseHandle(dryLog); dryLog = 0; gaming = g; killed = k; nknown = nk; nroots = nr; break; }
@@ -605,9 +678,9 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         case ID_GAMING: setMode(TRUE); break;
         case ID_NORMAL: setMode(FALSE); break;
         case ID_UI: openUI(); break;
-        case ID_EDIT: loadConfig(); ShellExecuteW(0, L"open", L"notepad.exe", cfg, 0, SW_SHOW); break;
+        case ID_EDIT: loadConfig(); openNotes(cfg); break;
         case ID_CLOSEALL: closeAll(); break;
-        case ID_EDITSVC: loadServices(); ShellExecuteW(0, L"open", L"notepad.exe", svcCfg, 0, SW_SHOW); break;
+        case ID_EDITSVC: loadServices(); openNotes(svcCfg); break;
         case ID_STARTUP: toggleStartup(); break;
         case ID_EXIT: if (gaming) restoreServices(); DestroyWindow(h); break;
         }
@@ -621,7 +694,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
 // Crash reports: if the tray app ever crashes, write what happened next to it; the settings app offers to send it
 static LONG WINAPI onCrash(EXCEPTION_POINTERS *ep) {
     WCHAR p[MAX_PATH]; wsprintfW(p, L"%scrash-core.json", dir);
-    HANDLE h = CreateFileW(p, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+    HANDLE h = openOut(p);
     if (h != INVALID_HANDLE_VALUE) {
         char b[512]; HMODULE m = 0; char mod[MAX_PATH] = "?";
         GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ep->ExceptionRecord->ExceptionAddress, &m);
@@ -637,11 +710,14 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, LPWSTR cmd, int show) {
     (void)hp; (void)cmd; (void)show;
     myPid = GetCurrentProcessId(); ProcessIdToSessionId(myPid, &mySession);
     GetModuleFileNameW(0, exe, MAX_PATH);
-    lstrcpyW(cfg, exe);
-    lstrcpyW(svcCfg, exe);
-    for (WCHAR *p = cfg + lstrlenW(cfg); p > cfg; p--) if (p[-1] == L'\\') { lstrcpyW(p, L"whitelist.txt"); break; }
-    for (WCHAR *p = svcCfg + lstrlenW(svcCfg); p > svcCfg; p--) if (p[-1] == L'\\') { lstrcpyW(p, L"services.txt"); break; }
+    if (SHGetFolderPathW(0, CSIDL_PROGRAM_FILES, 0, 0, pf) == S_OK && lstrlenW(pf) < 200) { lstrcatW(pf, L"\\"); wsprintfW(pfExe, L"%sZenithOverdrive\\ZenithOverdrive.exe", pf); } else *pf = 0;
+    if (SHGetFolderPathW(0, CSIDL_PROGRAM_FILESX86, 0, 0, pf86) == S_OK && lstrlenW(pf86) < 200) lstrcatW(pf86, L"\\"); else *pf86 = 0;
     lstrcpyW(dir, exe); for (WCHAR *p = dir + lstrlenW(dir); p > dir; p--) if (p[-1] == L'\\') { *p = 0; break; }
+    // Held open for as long as this runs, so it can't be renamed: what goes into Program Files is this very file
+    if (!guarded(exe)) CreateFileW(exe, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    BOOL atLogon = *pf && !lstrcmpiW(exe, pfExe);           // the copy Windows starts: everything else is in the folder it came from
+    if (atLogon) { WCHAR h[MAX_PATH]; DWORD sz = sizeof h; if (!RegGetValueW(HKEY_LOCAL_MACHINE, L"Software\\ZenithOverdrive", L"Home", RRF_RT_REG_SZ, 0, h, &sz) && *h) lstrcpyW(dir, h); }
+    wsprintfW(cfg, L"%swhitelist.txt", dir); wsprintfW(svcCfg, L"%sservices.txt", dir);
     wsprintfW(setCfg, L"%ssettings.ini", dir); wsprintfW(gameCfg, L"%sgames.txt", dir); wsprintfW(statusPath, L"%sstatus.json", dir);
     SetUnhandledExceptionFilter(onCrash);
     winDirLen = GetSystemWindowsDirectoryW(winDir, MAX_PATH);
@@ -650,14 +726,14 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, LPWSTR cmd, int show) {
     if (wcsstr(GetCommandLineW(), L"--dry-run")) {         // test: log what Gaming Mode would do
         WCHAR lp[MAX_PATH]; lstrcpyW(lp, cfg);
         for (WCHAR *p = lp + lstrlenW(lp); p > lp; p--) if (p[-1] == L'\\') { lstrcpyW(p, L"dry-run.log"); break; }
-        dryLog = CreateFileW(lp, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
+        if ((dryLog = openOut(lp)) == INVALID_HANDLE_VALUE) return 1;
         loadConfig(); loadServices(); stopServices(); scan(TRUE);
         CloseHandle(dryLog); return 0;
     }
     if (wcsstr(GetCommandLineW(), L"--close-all-dry")) {    // test: log what Close All would do
         WCHAR lp[MAX_PATH]; lstrcpyW(lp, cfg);
         for (WCHAR *p = lp + lstrlenW(lp); p > lp; p--) if (p[-1] == L'\\') { lstrcpyW(p, L"close-all-dry.log"); break; }
-        dryLog = CreateFileW(lp, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
+        if ((dryLog = openOut(lp)) == INVALID_HANDLE_VALUE) return 1;
         closeAll(); CloseHandle(dryLog); return 0;
     }
     if (wcsstr(GetCommandLineW(), L"--close-all")) {        // e.g. a desktop shortcut; --yes skips the prompt
@@ -665,7 +741,13 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, LPWSTR cmd, int show) {
         closeAll(); return 0;
     }
     if (wcsstr(GetCommandLineW(), L"--trim-now")) { loadConfig(); trimApps(); return 0; }
-    if (CreateMutexW(0, TRUE, L"ZenithOverdrive.Single") && GetLastError() == ERROR_ALREADY_EXISTS) return 0;
+    // Opened by you, and Windows starts another file than this one: an older version, or the way it was before the copy in Program Files
+    BOOL fresh = !atLogon && !guarded(exe) && !sameFile(exe, pfExe) && startupOn() && startAtLogon();
+    HANDLE one = CreateMutexW(0, TRUE, L"ZenithOverdrive.Single");
+    if (one && GetLastError() == ERROR_ALREADY_EXISTS) {    // already running; the new version takes over from the old
+        HWND was = fresh ? FindWindowExW(HWND_MESSAGE, 0, L"ZenithOverdrive.Core", 0) : 0;
+        if (!was || !PostMessageW(was, WM_COMMAND, ID_EXIT, 0) || WaitForSingleObject(one, 15000) == WAIT_TIMEOUT) return 0;
+    }
     WNDCLASSW wc = {0}; wc.lpfnWndProc = proc; wc.hInstance = hi; wc.lpszClassName = L"ZenithOverdrive.Core";
     RegisterClassW(&wc);
     hwnd = CreateWindowW(wc.lpszClassName, L"ZenithOverdrive", 0, 0, 0, 0, 0, HWND_MESSAGE, 0, hi, 0);
@@ -680,6 +762,13 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, LPWSTR cmd, int show) {
     ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, 0);   // the app isn't elevated; let it talk to us
     hQuiet = CreateEventW(0, TRUE, FALSE, L"Local\\ZenithGamingMode");
     loadSettings(); loadGames(); registerKeys();
+    WCHAR own[MAX_PATH]; wsprintfW(own, L"%sZenithOverdrive.exe", dir);
+    if (atLogon && S.notify && GetFileAttributesW(own) != INVALID_FILE_ATTRIBUTES && !sameFile(own, exe)) {
+        nid.uFlags |= NIF_INFO; nid.dwInfoFlags = NIIF_INFO;
+        lstrcpyW(nid.szInfoTitle, L"ZenithOverdrive was updated");
+        lstrcpyW(nid.szInfo, L"Open ZenithOverdrive once, from Zenith Hub or its folder, to switch to the new version.");
+        Shell_NotifyIconW(NIM_MODIFY, &nid); nid.uFlags &= ~NIF_INFO;
+    }
     SetTimer(hwnd, TIMER_AUTO, AUTO_MS, 0);
     if (wcsstr(GetCommandLineW(), L"--open")) openUI();
 
